@@ -26,11 +26,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     setInterval(checkSystemStatus, 4000);
 });
 
-// Auto-expand textarea
+// Auto-expand textarea & toggle send button
 function setupInputAutoResize() {
     chatInput.addEventListener("input", () => {
         chatInput.style.height = "auto";
-        chatInput.style.height = Math.min(chatInput.scrollHeight, 140) + "px";
+        chatInput.style.height = Math.min(chatInput.scrollHeight, 160) + "px";
+        btnSend.disabled = !chatInput.value.trim() || isGenerating;
     });
 
     chatInput.addEventListener("keydown", (e) => {
@@ -368,7 +369,7 @@ chatForm.addEventListener("submit", async (e) => {
         assistantBubble.style.color = "var(--danger)";
     } finally {
         isGenerating = false;
-        btnSend.disabled = false;
+        btnSend.disabled = !chatInput.value.trim();
         chatInput.focus();
     }
 });

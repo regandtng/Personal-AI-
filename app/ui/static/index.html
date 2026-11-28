@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Personal AI - Local Assistant</title>
+    <title>Personal AI - Trợ lý Cục bộ</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -12,16 +12,20 @@
         <aside class="sidebar">
             <div class="sidebar-header">
                 <div class="app-brand">
-                    <span class="brand-icon">⚡</span>
+                    <span class="brand-avatar">P</span>
                     <h2>Personal AI</h2>
                 </div>
-                <button id="btn-new-chat" class="btn btn-primary" title="Tạo cuộc hội thoại mới">
-                    + Hội thoại mới
+                <button id="btn-new-chat" class="btn btn-new-chat" title="Tạo cuộc hội thoại mới">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="12" y1="5" x2="12" y2="19"></line>
+                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                    </svg>
+                    <span>Hội thoại mới</span>
                 </button>
             </div>
 
             <div class="session-list-container">
-                <div class="section-title">Lịch sử trò chuyện</div>
+                <div class="section-title">Gần đây</div>
                 <div id="session-list" class="session-list">
                     <!-- Session items populated via JS -->
                 </div>
@@ -30,7 +34,7 @@
             <div class="sidebar-footer">
                 <div class="mode-badge">
                     <span class="badge-dot offline"></span>
-                    <span>Windows Desktop · Offline</span>
+                    <span>100% Cục bộ & Riêng tư</span>
                 </div>
             </div>
         </aside>
@@ -46,17 +50,15 @@
                     </div>
 
                     <div id="resource-status" class="status-pill" title="Mức tiêu thụ tài nguyên máy tính">
-                        <span class="pill-icon">📊</span>
                         <span id="resource-text">RAM: -- | CPU: --</span>
                     </div>
                 </div>
 
                 <div class="model-control-group">
-                    <label for="model-select">Model:</label>
                     <select id="model-select" class="select-dropdown">
-                        <option value="qwen2.5:3b">qwen2.5:3b (mặc định)</option>
+                        <option value="qwen2.5:3b">qwen2.5:3b</option>
                     </select>
-                    <button id="btn-unload" class="btn btn-secondary btn-sm" title="Giải phóng model khỏi RAM">
+                    <button id="btn-unload" class="btn btn-ghost" title="Giải phóng mô hình khỏi RAM khi không dùng">
                         Giải phóng RAM
                     </button>
                 </div>
@@ -65,17 +67,17 @@
             <!-- Chat messages stream -->
             <div id="chat-messages" class="chat-messages">
                 <div class="welcome-card" id="welcome-card">
-                    <div class="welcome-icon">🧠</div>
-                    <h2>Personal AI Core v0.1</h2>
-                    <p>Trợ lý trí tuệ nhân tạo cục bộ, độc lập và bảo mật 100% trên máy tính của bạn.</p>
+                    <div class="welcome-badge">Personal AI v0.1</div>
+                    <h2>Trợ lý Trí tuệ Nhân tạo Cá nhân</h2>
+                    <p>Hoạt động hoàn toàn cục bộ trên máy tính của bạn. Dữ liệu và hội thoại được bảo mật tuyệt đối.</p>
                     <div class="quick-hints">
                         <div class="hint-card">
-                            <strong>🔒 Bảo mật tuyệt đối</strong>
-                            <span>Không gửi bất kỳ dữ liệu nào ra Internet.</span>
+                            <strong>Khả năng tự chủ</strong>
+                            <span>Chạy độc lập ngay cả khi không có kết nối Internet.</span>
                         </div>
                         <div class="hint-card">
-                            <strong>⚡ Tối ưu cho Laptop</strong>
-                            <span>Kiểm soát RAM và tự động theo dõi tài nguyên.</span>
+                            <strong>Bảo vệ tài nguyên</strong>
+                            <span>Tối ưu cho máy 16GB RAM, hỗ trợ dọn dẹp bộ nhớ linh hoạt.</span>
                         </div>
                     </div>
                 </div>
@@ -83,19 +85,30 @@
 
             <!-- Chat input area -->
             <footer class="chat-input-area">
-                <form id="chat-form" class="chat-form">
-                    <textarea 
-                        id="chat-input" 
-                        rows="1" 
-                        placeholder="Nhập tin nhắn... (Nhấn Enter để gửi, Shift+Enter xuống dòng)"
-                        required
-                    ></textarea>
-                    <button type="submit" id="btn-send" class="btn btn-send" title="Gửi tin nhắn">
-                        ➤
-                    </button>
-                </form>
-                <div class="input-footer-note">
-                    Mô hình chạy trực tiếp trên CPU/RAM máy bạn · Không cần Internet
+                <div class="input-container">
+                    <form id="chat-form" class="chat-form">
+                        <textarea 
+                            id="chat-input" 
+                            rows="1" 
+                            placeholder="Nhập câu hỏi... (Enter để gửi, Shift+Enter xuống dòng)"
+                            required
+                        ></textarea>
+                        <div class="input-actions-bar">
+                            <div class="input-hints">
+                                <span class="hint-badge">Local-First</span>
+                                <span class="shortcut-hint">Shift + Enter xuống dòng</span>
+                            </div>
+                            <button type="submit" id="btn-send" class="btn-send" title="Gửi tin nhắn" disabled>
+                                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                                    <line x1="12" y1="19" x2="12" y2="5"></line>
+                                    <polyline points="5 12 12 5 19 12"></polyline>
+                                </svg>
+                            </button>
+                        </div>
+                    </form>
+                    <div class="input-footer-note">
+                        Mô hình chạy trực tiếp trên CPU và RAM cục bộ · Không gửi dữ liệu ra ngoài
+                    </div>
                 </div>
             </footer>
         </main>
