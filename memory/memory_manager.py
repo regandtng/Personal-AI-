@@ -60,14 +60,31 @@ class MemoryManager:
             self.add_memory(category=category, content=raw_fact)
             return {"category": category, "content": raw_fact}
 
-        # 2. Name declarations: "Tôi tên là...", "Tên tôi là..."
-        name_match = re.search(r"(?:tôi\s+tên\s+là|tên\s+tôi\s+là)\s+([A-ZÀ-Ỹa-zà-ỹ\s]+)", message, re.IGNORECASE)
-        if name_match:
-            name = name_match.group(1).strip().split(".")[0].split(",")[0]
-            if len(name.split()) <= 4:
-                fact = f"Tên người dùng là {name}"
-                self.add_memory(category="user_profile", content=fact, keywords=name)
-                return {"category": "user_profile", "content": fact}
+        # 2. Name & identity declarations: "Tôi là...", "Tôi tên là...", "Mình là..."
+        # Ignore if it's a question (e.g. "bạn biết tôi là ai không?", "tôi là ai")
+        is_question = (
+            message.strip().endswith("?") or
+            any(q in msg_lower for q in ["bạn biết", "có biết", "tôi là ai", "tôi tên gì", "biết tôi", "nhớ tôi"])
+        )
+
+        if not is_question:
+            name_match = re.search(
+                r"^(?:chào(?:\s+bạn)?,\s*)?(?:tôi\s+(?:tên\s+)?là|mình\s+(?:tên\s+)?là|tên\s+(?:tôi|mình)\s+là)\s+([^,.\n]+)(?:,\s*(.+))?",
+                message,
+                re.IGNORECASE
+            )
+            if name_match:
+                name = name_match.group(1).strip()
+                extra = name_match.group(2).strip() if name_match.group(2) else ""
+                name_words = name.lower().split()
+                # Ensure it doesn't contain interrogative words
+                if not any(qw in name_words for qw in ["ai", "gì", "không", "sao", "nào", "thế"]):
+                    if len(name.split()) <= 6:
+                        fact = f"Tên người dùng là {name}"
+                        if extra:
+                            fact += f" ({extra})"
+                        self.add_memory(category="user_profile", content=fact, keywords=name)
+                        return {"category": "user_profile", "content": fact}
 
         # 3. Project declarations: "Tôi đang làm dự án [X]"
         proj_match = re.search(r"(?:tôi\s+đang\s+(?:làm|phát\s+triển)\s+dự\s+án)\s+(.+)", message, re.IGNORECASE)

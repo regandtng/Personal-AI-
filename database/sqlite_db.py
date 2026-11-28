@@ -144,11 +144,13 @@ class Database:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-            SELECT id, role, content, model, tokens_in, tokens_out, duration_ms, created_at
-            FROM messages
-            WHERE session_id = ?
-            ORDER BY id ASC
-            LIMIT ?
+            SELECT * FROM (
+                SELECT id, role, content, model, tokens_in, tokens_out, duration_ms, created_at
+                FROM messages
+                WHERE session_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+            ) ORDER BY id ASC
             """, (session_id, limit))
             rows = cursor.fetchall()
             return [dict(row) for row in rows]

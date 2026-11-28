@@ -40,8 +40,8 @@ class AIEngine:
             yield {"type": "error", "content": err_msg}
             return
 
-        # 3. Retrieve past history from DB
-        raw_history = db.get_messages(session_id, limit=20)
+        # 3. Retrieve past history from DB (most recent 30 messages)
+        raw_history = db.get_messages(session_id, limit=30)
         history = [{"role": m["role"], "content": m["content"]} for m in raw_history]
 
         # 4. Save user message to database

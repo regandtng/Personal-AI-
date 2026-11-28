@@ -17,12 +17,12 @@ class PromptManager:
         2. Previous conversation history
         3. Latest user query
         """
-        full_system = self.base_system_prompt
+        full_system = settings.system_prompt
         if memory_context:
             full_system += (
-                f"\n\n[KÝ ỨC VỀ NGƯỜI DÙNG & DỰ ÁN]:\n"
+                f"\n\n[KÝ ỨC DÀI HẠN VỀ NGƯỜI DÙNG & DỰ ÁN]:\n"
                 f"{memory_context}\n"
-                f"-> Hãy áp dụng các thông tin ký ức trên để xưng hô, hiểu ngữ cảnh và trả lời một cách tự nhiên nhất."
+                f"-> YÊU CẦU QUAN TRỌNG: Bạn BIẾT RÕ người dùng là ai dựa theo ký ức trên. Hãy khẳng định và xưng hô chuẩn xác danh tính của họ."
             )
 
         messages = [{"role": "system", "content": full_system}]
