@@ -60,6 +60,18 @@ class Database:
             )
             """)
 
+            # Memories Table (Long-term, Preferences, Project, Facts)
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS memories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL CHECK(category IN ('user_profile', 'preference', 'project', 'fact')),
+                content TEXT NOT NULL,
+                keywords TEXT DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """)
+
             conn.commit()
             logger.info(f"Database initialized at {self.db_path}")
 
@@ -138,6 +150,72 @@ class Database:
             ORDER BY id ASC
             LIMIT ?
             """, (session_id, limit))
+            rows = cursor.fetchall()
+            return [dict(row) for row in rows]
+
+    # --- Memory Management Methods ---
+    def add_memory(self, category: str, content: str, keywords: str = "") -> int:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+            INSERT INTO memories (category, content, keywords)
+            VALUES (?, ?, ?)
+            """, (category, content.strip(), keywords.strip()))
+            conn.commit()
+            logger.info(f"Memory added [{category}]: {content[:40]}...")
+            return cursor.lastrowid
+
+    def list_memories(self, category: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            if category:
+                cursor.execute("""
+                SELECT id, category, content, keywords, created_at, updated_at
+                FROM memories
+                WHERE category = ?
+                ORDER BY updated_at DESC, id DESC
+                """, (category,))
+            else:
+                cursor.execute("""
+                SELECT id, category, content, keywords, created_at, updated_at
+                FROM memories
+                ORDER BY updated_at DESC, id DESC
+                """)
+            rows = cursor.fetchall()
+            return [dict(row) for row in rows]
+
+    def delete_memory(self, memory_id: int):
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+            conn.commit()
+            logger.info(f"Memory deleted id={memory_id}")
+
+    def search_memories(self, query: str, limit: int = 5) -> List[Dict[str, Any]]:
+        """
+        Search memories by matching tokens/keywords in content and keywords columns.
+        """
+        words = [w.strip() for w in query.lower().split() if len(w.strip()) > 1]
+        if not words:
+            return self.list_memories()[:limit]
+
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            # Simple, effective multi-keyword matching
+            like_clauses = " OR ".join(["content LIKE ? OR keywords LIKE ?" for _ in words])
+            params = []
+            for w in words:
+                params.extend([f"%{w}%", f"%{w}%"])
+            
+            sql = f"""
+            SELECT id, category, content, keywords, created_at, updated_at
+            FROM memories
+            WHERE {like_clauses}
+            ORDER BY updated_at DESC
+            LIMIT ?
+            """
+            params.append(limit)
+            cursor.execute(sql, params)
             rows = cursor.fetchall()
             return [dict(row) for row in rows]
 

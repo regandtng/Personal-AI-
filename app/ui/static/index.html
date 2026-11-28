@@ -24,10 +24,28 @@
                 </button>
             </div>
 
-            <div class="session-list-container">
-                <div class="section-title">Gần đây</div>
-                <div id="session-list" class="session-list">
-                    <!-- Session items populated via JS -->
+            <!-- Tab Switcher (Chat vs Memory) -->
+            <div class="sidebar-tabs">
+                <button id="tab-chats" class="tab-btn active">Hội thoại</button>
+                <button id="tab-memories" class="tab-btn">Bộ nhớ (<span id="mem-count">0</span>)</button>
+            </div>
+
+            <!-- Chat Sessions List View -->
+            <div id="view-sessions" class="tab-view active">
+                <div class="session-list-container">
+                    <div class="section-title">Gần đây</div>
+                    <div id="session-list" class="session-list"></div>
+                </div>
+            </div>
+
+            <!-- Memories List View -->
+            <div id="view-memories" class="tab-view">
+                <div class="memory-container">
+                    <div class="memory-header-row">
+                        <span class="section-title">Ký ức dài hạn</span>
+                        <button id="btn-add-memory" class="btn-icon-add" title="Thêm ký ức thủ công">+</button>
+                    </div>
+                    <div id="memory-list" class="memory-list"></div>
                 </div>
             </div>
 

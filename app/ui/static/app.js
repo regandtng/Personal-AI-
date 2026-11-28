@@ -15,16 +15,107 @@ const modelSelect = document.getElementById("model-select");
 const btnUnload = document.getElementById("btn-unload");
 const welcomeCard = document.getElementById("welcome-card");
 
+// Memory Tab DOM Elements
+const tabChats = document.getElementById("tab-chats");
+const tabMemories = document.getElementById("tab-memories");
+const viewSessions = document.getElementById("view-sessions");
+const viewMemories = document.getElementById("view-memories");
+const memCountEl = document.getElementById("mem-count");
+const memoryListEl = document.getElementById("memory-list");
+const btnAddMemory = document.getElementById("btn-add-memory");
+
 // Initialize
 document.addEventListener("DOMContentLoaded", async () => {
     setupInputAutoResize();
+    setupSidebarTabs();
     await checkSystemStatus();
     await loadModels();
     await loadSessions();
+    await loadMemories();
     
     // Poll system status every 4 seconds
     setInterval(checkSystemStatus, 4000);
 });
+
+// Setup Tab Switching (Chats vs Memories)
+function setupSidebarTabs() {
+    tabChats.addEventListener("click", () => {
+        tabChats.classList.add("active");
+        tabMemories.classList.remove("active");
+        viewSessions.classList.add("active");
+        viewMemories.classList.remove("active");
+    });
+
+    tabMemories.addEventListener("click", () => {
+        tabMemories.classList.add("active");
+        tabChats.classList.remove("active");
+        viewMemories.classList.add("active");
+        viewSessions.classList.remove("active");
+        loadMemories();
+    });
+
+    btnAddMemory.addEventListener("click", async () => {
+        const text = prompt("Nhập thông tin bạn muốn Personal AI ghi nhớ lâu dài:\n(Ví dụ: Tôi thích lập trình Python)");
+        if (!text || !text.trim()) return;
+
+        try {
+            await fetch("/api/memories", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ category: "fact", content: text.trim() })
+            });
+            await loadMemories();
+        } catch (e) {
+            alert("Lỗi khi lưu ký ức: " + e.message);
+        }
+    });
+}
+
+// Load and Render Memories
+async function loadMemories() {
+    try {
+        const res = await fetch("/api/memories");
+        const data = await res.json();
+        memCountEl.textContent = data.memories ? data.memories.length : 0;
+        memoryListEl.innerHTML = "";
+
+        if (data.memories && data.memories.length > 0) {
+            data.memories.forEach(m => {
+                const card = document.createElement("div");
+                card.className = "memory-card";
+
+                const catLabels = {
+                    user_profile: "Hồ sơ",
+                    preference: "Sở thích",
+                    project: "Dự án",
+                    fact: "Ghi chú"
+                };
+
+                card.innerHTML = `
+                    <div class="memory-top-row">
+                        <span class="memory-badge ${m.category}">${catLabels[m.category] || m.category}</span>
+                        <button class="btn-del-memory" title="Xóa ký ức này">✕</button>
+                    </div>
+                    <div class="memory-content-text">${m.content}</div>
+                `;
+
+                card.querySelector(".btn-del-memory").addEventListener("click", async (e) => {
+                    e.stopPropagation();
+                    if (confirm("Bạn có chắc muốn xóa ký ức này?")) {
+                        await fetch(`/api/memories/${m.id}`, { method: "DELETE" });
+                        await loadMemories();
+                    }
+                });
+
+                memoryListEl.appendChild(card);
+            });
+        } else {
+            memoryListEl.innerHTML = `<div style="font-size: 11.5px; color: var(--text-muted); text-align: center; padding: 24px 8px; line-height: 1.5;">Chưa có ký ức nào.<br>Hãy nói với AI:<br><em>"Hãy nhớ rằng tôi thích..."</em></div>`;
+        }
+    } catch (e) {
+        console.error("Failed to load memories", e);
+    }
+}
 
 // Auto-expand textarea & toggle send button
 function setupInputAutoResize() {
@@ -335,6 +426,12 @@ chatForm.addEventListener("submit", async (e) => {
                             fullText += payload.content;
                             assistantBubble.textContent = fullText;
                             scrollToBottom();
+                        } else if (payload.type === "memory_saved") {
+                            const chip = document.createElement("div");
+                            chip.className = "memory-saved-chip";
+                            chip.innerHTML = `<span>🧠</span> <span>${payload.content}</span>`;
+                            assistantBubble.parentElement.insertBefore(chip, assistantBubble);
+                            loadMemories();
                         } else if (payload.type === "warning") {
                             const warnEl = document.createElement("div");
                             warnEl.style.color = "var(--warning)";

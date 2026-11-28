@@ -21,6 +21,11 @@ class NewSessionRequest(BaseModel):
 class UnloadModelRequest(BaseModel):
     model_name: str
 
+class AddMemoryRequest(BaseModel):
+    category: str
+    content: str
+    keywords: Optional[str] = ""
+
 @router.get("/status")
 async def get_status():
     ollama_alive = await ollama_client.is_alive()
@@ -63,6 +68,25 @@ def get_session_messages(session_id: str):
 @router.delete("/sessions/{session_id}")
 def delete_session(session_id: str):
     orchestrator.delete_session(session_id)
+    return {"success": True}
+
+# --- Memory API Endpoints ---
+@router.get("/memories")
+def get_memories(category: Optional[str] = None):
+    from memory.memory_manager import memory_manager
+    memories = memory_manager.list_all_memories(category)
+    return {"memories": memories}
+
+@router.post("/memories")
+def create_memory(req: AddMemoryRequest):
+    from memory.memory_manager import memory_manager
+    mem_id = memory_manager.add_memory(req.category, req.content, req.keywords or "")
+    return {"id": mem_id, "success": True}
+
+@router.delete("/memories/{memory_id}")
+def delete_memory(memory_id: int):
+    from memory.memory_manager import memory_manager
+    memory_manager.remove_memory(memory_id)
     return {"success": True}
 
 @router.post("/chat")

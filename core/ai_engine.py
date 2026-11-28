@@ -4,6 +4,7 @@ from core.ollama_client import ollama_client
 from core.prompt_manager import prompt_manager
 from core.config import settings
 from database.sqlite_db import db
+from memory.memory_manager import memory_manager
 from services.resource_manager import resource_manager
 from services.logger import logger
 
@@ -46,10 +47,25 @@ class AIEngine:
         # 4. Save user message to database
         db.add_message(session_id=session_id, role="user", content=user_message, model=selected_model)
 
-        # 5. Build prompt
-        messages = prompt_manager.build_prompt_context(history=history, new_user_message=user_message)
+        # 5. Extract and update Long-term Memory if user asked to remember
+        extracted_mem = memory_manager.extract_from_user_message(user_message)
+        if extracted_mem:
+            yield {
+                "type": "memory_saved",
+                "content": f"Đã lưu vào bộ nhớ: {extracted_mem['content']}"
+            }
 
-        # 6. Stream tokens from Ollama
+        # 6. Retrieve relevant memory context for the prompt
+        memory_context = memory_manager.get_relevant_memory_context(user_message)
+
+        # 7. Build prompt with memory context injected
+        messages = prompt_manager.build_prompt_context(
+            history=history,
+            new_user_message=user_message,
+            memory_context=memory_context
+        )
+
+        # 8. Stream tokens from Ollama
         start_time = time.time()
         full_assistant_reply = ""
         tokens_in = 0

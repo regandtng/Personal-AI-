@@ -19,7 +19,11 @@ class PromptManager:
         """
         full_system = self.base_system_prompt
         if memory_context:
-            full_system += f"\n\n[Thông tin ghi nhớ liên quan]:\n{memory_context}"
+            full_system += (
+                f"\n\n[KÝ ỨC VỀ NGƯỜI DÙNG & DỰ ÁN]:\n"
+                f"{memory_context}\n"
+                f"-> Hãy áp dụng các thông tin ký ức trên để xưng hô, hiểu ngữ cảnh và trả lời một cách tự nhiên nhất."
+            )
 
         messages = [{"role": "system", "content": full_system}]
 
