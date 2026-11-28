@@ -1,0 +1,90 @@
+import json
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from typing import Optional
+
+from core.orchestrator import orchestrator
+from core.ollama_client import ollama_client
+from services.resource_manager import resource_manager
+
+router = APIRouter(prefix="/api")
+
+class ChatRequest(BaseModel):
+    session_id: str
+    message: str
+    model: Optional[str] = None
+
+class NewSessionRequest(BaseModel):
+    title: Optional[str] = None
+
+class UnloadModelRequest(BaseModel):
+    model_name: str
+
+@router.get("/status")
+async def get_status():
+    ollama_alive = await ollama_client.is_alive()
+    ollama_ver = await ollama_client.get_version() if ollama_alive else None
+    metrics = resource_manager.get_metrics()
+    
+    return {
+        "ollama": {
+            "connected": ollama_alive,
+            "version": ollama_ver,
+            "base_url": ollama_client.base_url
+        },
+        "resources": metrics
+    }
+
+@router.get("/models")
+async def get_models():
+    models = await orchestrator.get_available_models()
+    return {"models": models}
+
+@router.post("/models/unload")
+async def unload_model(req: UnloadModelRequest):
+    success = await ollama_client.unload_model(req.model_name)
+    return {"success": success, "model": req.model_name}
+
+@router.get("/sessions")
+def list_sessions():
+    return {"sessions": orchestrator.list_sessions()}
+
+@router.post("/sessions")
+def create_session(req: NewSessionRequest):
+    new_sess = orchestrator.create_new_session(req.title)
+    return new_sess
+
+@router.get("/sessions/{session_id}/messages")
+def get_session_messages(session_id: str):
+    messages = orchestrator.get_session_messages(session_id)
+    return {"messages": messages}
+
+@router.delete("/sessions/{session_id}")
+def delete_session(session_id: str):
+    orchestrator.delete_session(session_id)
+    return {"success": True}
+
+@router.post("/chat")
+async def chat_endpoint(req: ChatRequest):
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail="Tin nhắn không được để trống")
+
+    async def event_generator():
+        async for chunk in orchestrator.handle_user_chat(
+            session_id=req.session_id,
+            message=req.message,
+            model=req.model
+        ):
+            # Server-Sent Event format: data: {json}\n\n
+            yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )

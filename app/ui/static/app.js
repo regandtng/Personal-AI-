@@ -1,0 +1,374 @@
+let currentSessionId = null;
+let isGenerating = false;
+
+// DOM Elements
+const sessionListEl = document.getElementById("session-list");
+const btnNewChat = document.getElementById("btn-new-chat");
+const chatMessagesEl = document.getElementById("chat-messages");
+const chatForm = document.getElementById("chat-form");
+const chatInput = document.getElementById("chat-input");
+const btnSend = document.getElementById("btn-send");
+const ollamaStatusEl = document.getElementById("ollama-status");
+const ollamaStatusText = document.getElementById("ollama-status-text");
+const resourceText = document.getElementById("resource-text");
+const modelSelect = document.getElementById("model-select");
+const btnUnload = document.getElementById("btn-unload");
+const welcomeCard = document.getElementById("welcome-card");
+
+// Initialize
+document.addEventListener("DOMContentLoaded", async () => {
+    setupInputAutoResize();
+    await checkSystemStatus();
+    await loadModels();
+    await loadSessions();
+    
+    // Poll system status every 4 seconds
+    setInterval(checkSystemStatus, 4000);
+});
+
+// Auto-expand textarea
+function setupInputAutoResize() {
+    chatInput.addEventListener("input", () => {
+        chatInput.style.height = "auto";
+        chatInput.style.height = Math.min(chatInput.scrollHeight, 140) + "px";
+    });
+
+    chatInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            if (!isGenerating && chatInput.value.trim()) {
+                chatForm.requestSubmit();
+            }
+        }
+    });
+}
+
+// System Health & Resource Monitor
+async function checkSystemStatus() {
+    try {
+        const res = await fetch("/api/status");
+        if (!res.ok) throw new Error("Status check failed");
+        const data = await res.json();
+
+        // Update Ollama status
+        if (data.ollama && data.ollama.connected) {
+            ollamaStatusEl.className = "status-pill online";
+            ollamaStatusText.textContent = `Ollama: Sẵn sàng (${data.ollama.version || "v?"})`;
+        } else {
+            ollamaStatusEl.className = "status-pill offline";
+            ollamaStatusText.textContent = "Ollama: Chưa kết nối";
+        }
+
+        // Update Resource status
+        if (data.resources) {
+            const r = data.resources;
+            resourceText.textContent = `RAM: ${r.ram_used_gb}/${r.ram_total_gb} GB (${r.ram_percent}%) | CPU: ${r.cpu_percent}%`;
+            
+            if (r.is_memory_critical) {
+                resourceText.style.color = "var(--danger)";
+            } else if (r.is_memory_warning) {
+                resourceText.style.color = "var(--warning)";
+            } else {
+                resourceText.style.color = "";
+            }
+        }
+    } catch (err) {
+        ollamaStatusEl.className = "status-pill offline";
+        ollamaStatusText.textContent = "Hệ thống: Mất kết nối API";
+    }
+}
+
+// Load Installed Models
+async function loadModels() {
+    try {
+        const res = await fetch("/api/models");
+        const data = await res.json();
+        if (data.models && data.models.length > 0) {
+            modelSelect.innerHTML = "";
+            data.models.forEach(m => {
+                const opt = document.createElement("option");
+                opt.value = m.name;
+                opt.textContent = m.name;
+                modelSelect.appendChild(opt);
+            });
+        }
+    } catch (err) {
+        console.warn("Could not load models list", err);
+    }
+}
+
+// Unload Model from RAM
+btnUnload.addEventListener("click", async () => {
+    const selectedModel = modelSelect.value;
+    if (!selectedModel) return;
+
+    try {
+        btnUnload.disabled = true;
+        btnUnload.textContent = "Đang giải phóng...";
+        const res = await fetch("/api/models/unload", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model_name: selectedModel })
+        });
+        const result = await res.json();
+        if (result.success) {
+            alert(`Đã giải phóng model '${selectedModel}' khỏi RAM.`);
+            await checkSystemStatus();
+        }
+    } catch (err) {
+        alert("Lỗi khi giải phóng model: " + err.message);
+    } finally {
+        btnUnload.disabled = false;
+        btnUnload.textContent = "Giải phóng RAM";
+    }
+});
+
+// Load Sessions List
+async function loadSessions() {
+    try {
+        const res = await fetch("/api/sessions");
+        const data = await res.json();
+        sessionListEl.innerHTML = "";
+
+        if (data.sessions && data.sessions.length > 0) {
+            data.sessions.forEach(sess => {
+                renderSessionItem(sess);
+            });
+
+            // Select the most recent session if none selected
+            if (!currentSessionId) {
+                selectSession(data.sessions[0].id);
+            }
+        } else {
+            // Create initial session if empty
+            await createNewSession("Hội thoại đầu tiên");
+        }
+    } catch (err) {
+        console.error("Failed to load sessions:", err);
+    }
+}
+
+function renderSessionItem(sess) {
+    const item = document.createElement("div");
+    item.className = `session-item ${sess.id === currentSessionId ? "active" : ""}`;
+    item.dataset.id = sess.id;
+
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "session-title-text";
+    titleSpan.textContent = sess.title || "Cuộc trò chuyện mới";
+
+    const delBtn = document.createElement("button");
+    delBtn.className = "btn-del-session";
+    delBtn.textContent = "✕";
+    delBtn.title = "Xóa cuộc hội thoại";
+    delBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        if (confirm("Bạn có chắc muốn xóa cuộc hội thoại này?")) {
+            await deleteSession(sess.id);
+        }
+    });
+
+    item.appendChild(titleSpan);
+    item.appendChild(delBtn);
+
+    item.addEventListener("click", () => {
+        selectSession(sess.id);
+    });
+
+    sessionListEl.appendChild(item);
+}
+
+// Create New Session
+async function createNewSession(title = null) {
+    try {
+        const res = await fetch("/api/sessions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title: title })
+        });
+        const newSess = await res.json();
+        currentSessionId = newSess.id;
+        await loadSessions();
+        selectSession(newSess.id);
+    } catch (err) {
+        console.error("Failed to create session:", err);
+    }
+}
+
+btnNewChat.addEventListener("click", () => {
+    createNewSession("Cuộc trò chuyện mới");
+});
+
+// Select Session & Load History
+async function selectSession(sessionId) {
+    currentSessionId = sessionId;
+
+    // Update active highlight in sidebar
+    document.querySelectorAll(".session-item").forEach(el => {
+        el.classList.toggle("active", el.dataset.id === sessionId);
+    });
+
+    // Clear chat area
+    chatMessagesEl.innerHTML = "";
+
+    try {
+        const res = await fetch(`/api/sessions/${sessionId}/messages`);
+        const data = await res.json();
+
+        if (data.messages && data.messages.length > 0) {
+            data.messages.forEach(msg => {
+                appendMessageBubble(msg.role, msg.content, {
+                    model: msg.model,
+                    duration_ms: msg.duration_ms
+                });
+            });
+        } else {
+            // Show welcome card
+            chatMessagesEl.appendChild(welcomeCard);
+        }
+        scrollToBottom();
+    } catch (err) {
+        console.error("Error loading messages:", err);
+    }
+}
+
+// Delete Session
+async function deleteSession(sessionId) {
+    try {
+        await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
+        if (currentSessionId === sessionId) {
+            currentSessionId = null;
+        }
+        await loadSessions();
+    } catch (err) {
+        console.error("Failed to delete session:", err);
+    }
+}
+
+// Append Message Bubble
+function appendMessageBubble(role, content, meta = null) {
+    // Hide welcome card if present
+    if (welcomeCard.parentElement) {
+        welcomeCard.remove();
+    }
+
+    const row = document.createElement("div");
+    row.className = `message-row ${role}`;
+
+    const bubble = document.createElement("div");
+    bubble.className = "message-bubble";
+    bubble.textContent = content;
+
+    if (meta && role === "assistant" && (meta.duration_ms || meta.model)) {
+        const metaDiv = document.createElement("div");
+        metaDiv.className = "message-meta";
+        const parts = [];
+        if (meta.model) parts.push(`Model: ${meta.model}`);
+        if (meta.duration_ms) parts.push(`${(meta.duration_ms / 1000).toFixed(2)}s`);
+        metaDiv.textContent = parts.join(" · ");
+        bubble.appendChild(metaDiv);
+    }
+
+    row.appendChild(bubble);
+    chatMessagesEl.appendChild(row);
+    scrollToBottom();
+    return bubble;
+}
+
+function scrollToBottom() {
+    chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+}
+
+// Handle Chat Form Submit
+chatForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const message = chatInput.value.trim();
+    if (!message || isGenerating) return;
+
+    if (!currentSessionId) {
+        await createNewSession();
+    }
+
+    // Append User Message
+    appendMessageBubble("user", message);
+    chatInput.value = "";
+    chatInput.style.height = "auto";
+    
+    // Create empty Assistant bubble for streaming
+    const assistantBubble = appendMessageBubble("assistant", "");
+    isGenerating = true;
+    btnSend.disabled = true;
+
+    try {
+        const response = await fetch("/api/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                session_id: currentSessionId,
+                message: message,
+                model: modelSelect.value
+            })
+        });
+
+        if (!response.ok) {
+            throw new Error(`HTTP error ${response.status}`);
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let fullText = "";
+
+        while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+
+            const textChunk = decoder.decode(value, { stream: true });
+            const lines = textChunk.split("\n");
+
+            for (const line of lines) {
+                if (line.startsWith("data: ")) {
+                    try {
+                        const payload = JSON.parse(line.slice(6));
+                        
+                        if (payload.type === "token") {
+                            fullText += payload.content;
+                            assistantBubble.textContent = fullText;
+                            scrollToBottom();
+                        } else if (payload.type === "warning") {
+                            const warnEl = document.createElement("div");
+                            warnEl.style.color = "var(--warning)";
+                            warnEl.style.fontSize = "12px";
+                            warnEl.style.marginBottom = "6px";
+                            warnEl.textContent = payload.content;
+                            assistantBubble.prepend(warnEl);
+                        } else if (payload.type === "error") {
+                            assistantBubble.textContent = "⚠️ " + payload.content;
+                            assistantBubble.style.color = "var(--danger)";
+                        } else if (payload.type === "done") {
+                            if (payload.stats) {
+                                const metaDiv = document.createElement("div");
+                                metaDiv.className = "message-meta";
+                                const dur = (payload.stats.duration_ms / 1000).toFixed(2);
+                                metaDiv.textContent = `Model: ${payload.stats.model} · ${dur}s · ${payload.stats.tokens_out} tokens`;
+                                assistantBubble.appendChild(metaDiv);
+                            }
+                        }
+                    } catch (parseErr) {
+                        // ignore keep-alive or malformed fragments
+                    }
+                }
+            }
+        }
+
+        // Refresh sessions list to update timestamp & title
+        await loadSessions();
+
+    } catch (err) {
+        assistantBubble.textContent = "⚠️ Đã xảy ra lỗi kết nối: " + err.message;
+        assistantBubble.style.color = "var(--danger)";
+    } finally {
+        isGenerating = false;
+        btnSend.disabled = false;
+        chatInput.focus();
+    }
+});

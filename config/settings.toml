@@ -1,0 +1,32 @@
+# Personal AI Configuration (Local-first & Offline-capable)
+
+[app]
+name = "Personal AI"
+version = "0.1.0"
+host = "127.0.0.1"
+port = 8000
+debug = true
+offline_mode = true
+
+[ollama]
+base_url = "http://127.0.0.1:11434"
+default_model = "qwen2.5:3b"
+timeout_seconds = 120
+keep_alive = "10m"
+
+[resources]
+# Max RAM percentage threshold before alerting or requesting model unload
+max_ram_percent = 85.0
+warning_ram_percent = 75.0
+check_interval_seconds = 5
+
+[database]
+db_path = "data/personal_ai.db"
+
+[ai]
+system_prompt = """Bạn là Personal AI - Trợ lý trí tuệ nhân tạo cá nhân chạy trực tiếp và độc lập trên máy tính cục bộ của người dùng.
+Nguyên tắc của bạn:
+1. Luôn bảo vệ quyền riêng tư và dữ liệu của người dùng; mọi thông tin đều được xử lý trên máy tính này.
+2. Trả lời bằng tiếng Việt tự nhiên, ngắn gọn, súc tích và chính xác.
+3. Luôn trung thực về năng lực và trạng thái hệ thống cục bộ.
+4. Tuân thủ tuyệt đối các quy định về an toàn và bảo mật hệ thống máy tính."""

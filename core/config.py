@@ -1,0 +1,46 @@
+import os
+import sys
+from pathlib import Path
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+class Settings:
+    def __init__(self, config_file: Path | None = None):
+        if config_file is None:
+            config_file = PROJECT_ROOT / "config" / "settings.toml"
+        self.config_file = config_file
+        self._load()
+
+    def _load(self):
+        if not self.config_file.exists():
+            raise FileNotFoundError(f"Config file not found at {self.config_file}")
+        
+        with open(self.config_file, "rb") as f:
+            data = tomllib.load(f)
+
+        self.app_name = data.get("app", {}).get("name", "Personal AI")
+        self.app_version = data.get("app", {}).get("version", "0.1.0")
+        self.host = data.get("app", {}).get("host", "127.0.0.1")
+        self.port = data.get("app", {}).get("port", 8000)
+        self.debug = data.get("app", {}).get("debug", False)
+        self.offline_mode = data.get("app", {}).get("offline_mode", True)
+
+        self.ollama_base_url = data.get("ollama", {}).get("base_url", "http://127.0.0.1:11434")
+        self.default_model = data.get("ollama", {}).get("default_model", "qwen2.5:3b")
+        self.ollama_timeout = data.get("ollama", {}).get("timeout_seconds", 120)
+        self.ollama_keep_alive = data.get("ollama", {}).get("keep_alive", "10m")
+
+        self.max_ram_percent = data.get("resources", {}).get("max_ram_percent", 85.0)
+        self.warning_ram_percent = data.get("resources", {}).get("warning_ram_percent", 75.0)
+
+        rel_db = data.get("database", {}).get("db_path", "data/personal_ai.db")
+        self.db_path = (PROJECT_ROOT / rel_db).resolve()
+
+        self.system_prompt = data.get("ai", {}).get("system_prompt", "Bạn là Personal AI trợ lý cục bộ.")
+
+settings = Settings()
