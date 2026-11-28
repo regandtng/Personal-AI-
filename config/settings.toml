@@ -5,7 +5,7 @@ name = "Personal AI"
 version = "0.1.0"
 host = "127.0.0.1"
 port = 8000
-debug = true
+debug = false
 offline_mode = true
 
 [ollama]

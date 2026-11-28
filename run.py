@@ -25,6 +25,7 @@ def start_backend_server():
 
 def main():
     use_web_only = "--web" in sys.argv or "--server" in sys.argv
+    debug_mode = "--debug" in sys.argv
 
     if use_web_only:
         logger.info(f"Khởi chạy Personal AI ở chế độ Web Server: http://{settings.host}:{settings.port}")
@@ -55,8 +56,8 @@ def main():
         confirm_close=False
     )
     
-    # Khởi chạy cửa sổ Native Windows
-    webview.start(gui="edgechromium", debug=settings.debug)
+    # Khởi chạy cửa sổ Native Windows (tắt debug để không tự động mở DevTools)
+    webview.start(gui="edgechromium", debug=debug_mode)
 
 if __name__ == "__main__":
     main()
