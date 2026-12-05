@@ -80,9 +80,13 @@ class VoiceService:
             logger.debug(f"[VoiceService] Silence detected (len={len(samples)}, rms={rms:.5f}, peak={peak:.4f}), skipping STT")
             return ""
 
+        # Thêm 0.3s im lặng ở đầu và cuối để Whisper không bị mất âm đầu/âm cuối
+        pad = np.zeros(int(16000 * 0.3), dtype=np.float32)
+        padded_samples = np.concatenate([pad, samples, pad])
+
         model = self._get_whisper_model()
         segments = model.transcribe(
-            samples,
+            padded_samples,
             language=language,
             initial_prompt="Xin chào, đây là câu hỏi tiếng Việt có dấu."
         )

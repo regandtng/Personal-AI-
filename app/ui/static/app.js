@@ -592,10 +592,13 @@ async function startRecording() {
 }
 
 async function stopRecordingAndTranscribe() {
-    isRecording = false;
     btnMic.classList.remove("recording");
     btnMic.classList.add("processing");
     btnMic.title = "Đang chuyển giọng nói thành văn bản...";
+
+    // Chờ thêm 250ms để thu nốt âm cuối cùng trong buffer trước khi ngắt mic
+    await new Promise(resolve => setTimeout(resolve, 250));
+    isRecording = false;
 
     const sampleRate = audioContext ? audioContext.sampleRate : 16000;
     if (scriptProcessor) scriptProcessor.disconnect();
