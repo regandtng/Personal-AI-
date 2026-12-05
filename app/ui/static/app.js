@@ -565,7 +565,11 @@ async function playTTS(text, btnEl = null) {
 async function startRecording() {
     try {
         mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        try {
+            audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+        } catch (_) {
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        }
         const source = audioContext.createMediaStreamSource(mediaStream);
         scriptProcessor = audioContext.createScriptProcessor(4096, 1, 1);
         recordedChunks = [];
@@ -633,7 +637,18 @@ function encodeWav16k(chunks, inputSampleRate) {
 
     const targetRate = 16000;
     let samples = merged;
-    if (inputSampleRate !== targetRate) {
+    if (inputSampleRate > targetRate) {
+        const ratio = inputSampleRate / targetRate;
+        const newLen = Math.floor(merged.length / ratio);
+        samples = new Float32Array(newLen);
+        for (let i = 0; i < newLen; i++) {
+            const start = Math.floor(i * ratio);
+            const end = Math.min(Math.floor((i + 1) * ratio), merged.length);
+            let sum = 0;
+            for (let j = start; j < end; j++) sum += merged[j];
+            samples[i] = end > start ? sum / (end - start) : 0;
+        }
+    } else if (inputSampleRate < targetRate) {
         const ratio = inputSampleRate / targetRate;
         const newLen = Math.round(merged.length / ratio);
         samples = new Float32Array(newLen);
