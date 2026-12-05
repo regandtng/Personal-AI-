@@ -76,6 +76,9 @@
                     <select id="model-select" class="select-dropdown">
                         <option value="qwen2.5:3b">qwen2.5:3b</option>
                     </select>
+                    <button id="btn-auto-tts" class="btn btn-ghost" title="Tự động đọc phản hồi của AI bằng giọng nói cục bộ">
+                        🔊 Tự đọc: Tắt
+                    </button>
                     <button id="btn-unload" class="btn btn-ghost" title="Giải phóng mô hình khỏi RAM khi không dùng">
                         Giải phóng RAM
                     </button>
@@ -116,12 +119,22 @@
                                 <span class="hint-badge">Local-First</span>
                                 <span class="shortcut-hint">Shift + Enter xuống dòng</span>
                             </div>
-                            <button type="submit" id="btn-send" class="btn-send" title="Gửi tin nhắn" disabled>
-                                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                                    <line x1="12" y1="19" x2="12" y2="5"></line>
-                                    <polyline points="5 12 12 5 19 12"></polyline>
-                                </svg>
-                            </button>
+                            <div class="input-right-actions">
+                                <button type="button" id="btn-mic" class="btn-mic" title="Nhấn để nói (STT cục bộ)">
+                                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                                        <line x1="12" y1="19" x2="12" y2="23"></line>
+                                        <line x1="8" y1="23" x2="16" y2="23"></line>
+                                    </svg>
+                                </button>
+                                <button type="submit" id="btn-send" class="btn-send" title="Gửi tin nhắn" disabled>
+                                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                                        <line x1="12" y1="19" x2="12" y2="5"></line>
+                                        <polyline points="5 12 12 5 19 12"></polyline>
+                                    </svg>
+                                </button>
+                            </div>
                         </div>
                     </form>
                     <div class="input-footer-note">

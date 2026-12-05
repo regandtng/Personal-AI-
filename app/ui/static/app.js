@@ -13,7 +13,18 @@ const ollamaStatusText = document.getElementById("ollama-status-text");
 const resourceText = document.getElementById("resource-text");
 const modelSelect = document.getElementById("model-select");
 const btnUnload = document.getElementById("btn-unload");
+const btnAutoTts = document.getElementById("btn-auto-tts");
+const btnMic = document.getElementById("btn-mic");
 const welcomeCard = document.getElementById("welcome-card");
+
+// Voice state
+let autoTtsEnabled = false;
+let isRecording = false;
+let audioContext = null;
+let mediaStream = null;
+let scriptProcessor = null;
+let recordedChunks = [];
+let currentAudio = null;
 
 // Memory Tab DOM Elements
 const tabChats = document.getElementById("tab-chats");
@@ -28,6 +39,7 @@ const btnAddMemory = document.getElementById("btn-add-memory");
 document.addEventListener("DOMContentLoaded", async () => {
     setupInputAutoResize();
     setupSidebarTabs();
+    setupVoiceControls();
     await checkSystemStatus();
     await loadModels();
     await loadSessions();
@@ -358,6 +370,9 @@ function appendMessageBubble(role, content, meta = null) {
         if (meta.model) parts.push(`Model: ${meta.model}`);
         if (meta.duration_ms) parts.push(`${(meta.duration_ms / 1000).toFixed(2)}s`);
         metaDiv.textContent = parts.join(" · ");
+        if (content) {
+            metaDiv.appendChild(createTtsButton(content));
+        }
         bubble.appendChild(metaDiv);
     }
 
@@ -448,7 +463,13 @@ chatForm.addEventListener("submit", async (e) => {
                                 metaDiv.className = "message-meta";
                                 const dur = (payload.stats.duration_ms / 1000).toFixed(2);
                                 metaDiv.textContent = `Model: ${payload.stats.model} · ${dur}s · ${payload.stats.tokens_out} tokens`;
+                                if (fullText) {
+                                    metaDiv.appendChild(createTtsButton(fullText));
+                                }
                                 assistantBubble.appendChild(metaDiv);
+                            }
+                            if (autoTtsEnabled && fullText) {
+                                playTTS(fullText);
                             }
                         }
                     } catch (parseErr) {
@@ -470,3 +491,181 @@ chatForm.addEventListener("submit", async (e) => {
         chatInput.focus();
     }
 });
+
+
+// =========================================
+// Voice Controls (100% Offline STT & TTS)
+// =========================================
+function setupVoiceControls() {
+    if (btnAutoTts) {
+        btnAutoTts.addEventListener("click", () => {
+            autoTtsEnabled = !autoTtsEnabled;
+            btnAutoTts.classList.toggle("active", autoTtsEnabled);
+            btnAutoTts.textContent = autoTtsEnabled ? "🔊 Tự đọc: Bật" : "🔊 Tự đọc: Tắt";
+            if (!autoTtsEnabled && currentAudio) {
+                currentAudio.pause();
+                currentAudio = null;
+            }
+        });
+    }
+
+    if (btnMic) {
+        btnMic.addEventListener("click", async () => {
+            if (isRecording) {
+                await stopRecordingAndTranscribe();
+            } else {
+                await startRecording();
+            }
+        });
+    }
+}
+
+function createTtsButton(text) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn-tts-inline";
+    btn.textContent = "🔊 Nghe";
+    btn.title = "Đọc phản hồi bằng giọng nói cục bộ";
+    btn.addEventListener("click", () => playTTS(text, btn));
+    return btn;
+}
+
+async function playTTS(text, btnEl = null) {
+    if (!text || !text.trim()) return;
+    if (currentAudio) {
+        currentAudio.pause();
+        currentAudio = null;
+    }
+    const origText = btnEl ? btnEl.textContent : "";
+    if (btnEl) btnEl.textContent = "⏳ Đang tạo...";
+
+    try {
+        const res = await fetch("/api/voice/tts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text })
+        });
+        if (!res.ok) throw new Error("TTS lỗi " + res.status);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        currentAudio = new Audio(url);
+        if (btnEl) btnEl.textContent = "⏹ Đang đọc";
+        currentAudio.onended = () => {
+            URL.revokeObjectURL(url);
+            if (btnEl) btnEl.textContent = origText;
+            currentAudio = null;
+        };
+        await currentAudio.play();
+    } catch (e) {
+        console.error("TTS error:", e);
+        if (btnEl) btnEl.textContent = origText;
+    }
+}
+
+async function startRecording() {
+    try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        const source = audioContext.createMediaStreamSource(mediaStream);
+        scriptProcessor = audioContext.createScriptProcessor(4096, 1, 1);
+        recordedChunks = [];
+
+        scriptProcessor.onaudioprocess = (e) => {
+            if (!isRecording) return;
+            const channelData = e.inputBuffer.getChannelData(0);
+            recordedChunks.push(new Float32Array(channelData));
+        };
+
+        source.connect(scriptProcessor);
+        scriptProcessor.connect(audioContext.destination);
+
+        isRecording = true;
+        btnMic.classList.add("recording");
+        btnMic.title = "Đang ghi âm... Nhấn lần nữa để dừng";
+    } catch (e) {
+        alert("Không thể truy cập Microphone: " + e.message);
+    }
+}
+
+async function stopRecordingAndTranscribe() {
+    isRecording = false;
+    btnMic.classList.remove("recording");
+    btnMic.classList.add("processing");
+    btnMic.title = "Đang chuyển giọng nói thành văn bản...";
+
+    const sampleRate = audioContext ? audioContext.sampleRate : 16000;
+    if (scriptProcessor) scriptProcessor.disconnect();
+    if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+    if (audioContext) await audioContext.close();
+
+    try {
+        const wavBlob = encodeWav16k(recordedChunks, sampleRate);
+        const res = await fetch("/api/voice/stt", {
+            method: "POST",
+            headers: { "Content-Type": "audio/wav" },
+            body: wavBlob
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "STT lỗi");
+        if (data.text) {
+            chatInput.value = (chatInput.value ? chatInput.value + " " : "") + data.text;
+            chatInput.dispatchEvent(new Event("input"));
+            chatInput.focus();
+        }
+    } catch (e) {
+        alert("Lỗi nhận diện giọng nói: " + e.message);
+    } finally {
+        btnMic.classList.remove("processing");
+        btnMic.title = "Nhấn để nói (STT cục bộ)";
+        recordedChunks = [];
+    }
+}
+
+function encodeWav16k(chunks, inputSampleRate) {
+    let totalLen = 0;
+    for (const c of chunks) totalLen += c.length;
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.length;
+    }
+
+    const targetRate = 16000;
+    let samples = merged;
+    if (inputSampleRate !== targetRate) {
+        const ratio = inputSampleRate / targetRate;
+        const newLen = Math.round(merged.length / ratio);
+        samples = new Float32Array(newLen);
+        for (let i = 0; i < newLen; i++) {
+            samples[i] = merged[Math.min(Math.floor(i * ratio), merged.length - 1)];
+        }
+    }
+
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+    const writeStr = (pos, str) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i));
+    };
+
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, samples.length * 2, true);
+
+    let idx = 44;
+    for (let i = 0; i < samples.length; i++, idx += 2) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(idx, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    return new Blob([view], { type: "audio/wav" });
+}

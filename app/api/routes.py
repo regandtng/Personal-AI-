@@ -1,12 +1,13 @@
 import json
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse, Response
 from pydantic import BaseModel
 from typing import Optional
 
 from core.orchestrator import orchestrator
 from core.ollama_client import ollama_client
 from services.resource_manager import resource_manager
+from services.voice_service import voice_service
 
 router = APIRouter(prefix="/api")
 
@@ -25,6 +26,9 @@ class AddMemoryRequest(BaseModel):
     category: str
     content: str
     keywords: Optional[str] = ""
+
+class TTSRequest(BaseModel):
+    text: str
 
 @router.get("/status")
 async def get_status():
@@ -112,3 +116,33 @@ async def chat_endpoint(req: ChatRequest):
             "X-Accel-Buffering": "no"
         }
     )
+
+# --- Voice API Endpoints (100% Offline STT & TTS) ---
+@router.get("/voice/status")
+def get_voice_status():
+    return voice_service.get_status()
+
+@router.post("/voice/stt")
+async def speech_to_text(request: Request):
+    wav_bytes = await request.body()
+    if not wav_bytes:
+        raise HTTPException(status_code=400, detail="Không nhận được dữ liệu âm thanh")
+    try:
+        text = voice_service.transcribe(wav_bytes, language="vi")
+        return {"text": text}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/voice/tts")
+def text_to_speech(req: TTSRequest):
+    if not req.text.strip():
+        raise HTTPException(status_code=400, detail="Nội dung đọc không được để trống")
+    try:
+        wav_bytes = voice_service.synthesize(req.text)
+        return Response(content=wav_bytes, media_type="audio/wav")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

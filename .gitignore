@@ -13,6 +13,10 @@ data/*.db
 data/*.db-journal
 logs/*.log
 
+# Local Voice binaries & models
+bin/
+models/
+
 # IDE
 .vscode/
 .idea/
