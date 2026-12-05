@@ -75,7 +75,9 @@ class OllamaClient:
             "keep_alive": keep_alive,
             "options": {
                 "temperature": 0.3,
-                "repeat_penalty": 1.15
+                "repeat_penalty": 1.15,
+                "num_thread": 8,
+                "num_ctx": 4096
             }
         }
 
