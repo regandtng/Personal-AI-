@@ -1,11 +1,10 @@
 """
 services/voice_service.py
 Dịch vụ Giọng nói 100% Offline cho Personal AI:
-- STT (Speech-to-Text): dùng Vosk in-process + model tiếng Việt (vosk-model-vn-0.4)
+- STT (Speech-to-Text): dùng pywhispercpp + model Whisper (ggml-base.bin)
 - TTS (Text-to-Speech): dùng Piper standalone (piper.exe + vi_VN-25hours_single-low.onnx)
 """
 import io
-import json
 import os
 import re
 import subprocess
@@ -14,6 +13,7 @@ import wave
 from pathlib import Path
 from typing import Dict, Any, Optional
 
+import numpy as np
 from services.logger import logger
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -25,60 +25,54 @@ class VoiceService:
 
     def __init__(self, base_dir: Path = BASE_DIR):
         self.base_dir = Path(base_dir)
-        self.vosk_model_dir = self.base_dir / "models" / "vosk" / "vosk-model-vn-0.4"
+        self.whisper_model_path = self.base_dir / "models" / "whisper" / "ggml-base.bin"
         self.piper_exe = self.base_dir / "bin" / "piper" / "piper" / "piper.exe"
         self.piper_model = self.base_dir / "models" / "piper" / "vi_VN-25hours_single-low.onnx"
-        self._vosk_model: Optional[Any] = None
+        self._whisper_model: Optional[Any] = None
 
     def get_status(self) -> Dict[str, Any]:
         """Kiểm tra trạng thái sẵn sàng của STT và TTS cục bộ."""
-        stt_ready = self.vosk_model_dir.exists()
+        stt_ready = self.whisper_model_path.exists()
         tts_ready = self.piper_exe.exists() and self.piper_model.exists()
         return {
             "stt_ready": stt_ready,
             "tts_ready": tts_ready,
-            "stt_model": self.vosk_model_dir.name if stt_ready else None,
+            "stt_model": self.whisper_model_path.name if stt_ready else None,
             "tts_voice": self.piper_model.stem if tts_ready else None,
         }
 
-    def _get_vosk_model(self):
-        if self._vosk_model is None:
-            if not self.vosk_model_dir.exists():
-                raise RuntimeError("STT cục bộ chưa sẵn sàng (thiếu model vosk-model-vn-0.4).")
-            import vosk
-            vosk.SetLogLevel(-1)
-            self._vosk_model = vosk.Model(str(self.vosk_model_dir))
-            logger.info(f"[VoiceService] Loaded Vosk STT model: {self.vosk_model_dir.name}")
-        return self._vosk_model
+    def _get_whisper_model(self):
+        if self._whisper_model is None:
+            if not self.whisper_model_path.exists():
+                raise RuntimeError("STT cục bộ chưa sẵn sàng (thiếu model ggml-base.bin).")
+            from pywhispercpp.model import Model
+            self._whisper_model = Model(str(self.whisper_model_path), print_realtime=False, print_progress=False)
+            logger.info(f"[VoiceService] Loaded Whisper STT model: {self.whisper_model_path.name}")
+        return self._whisper_model
 
     def transcribe(self, wav_bytes: bytes, language: str = "vi") -> str:
-        """Nhận diện giọng nói từ dữ liệu WAV PCM 16-bit mono thành văn bản."""
+        """Nhận diện giọng nói từ dữ liệu WAV PCM 16-bit mono thành văn bản bằng Whisper."""
         if not wav_bytes:
             raise ValueError("Dữ liệu âm thanh rỗng.")
-
-        import vosk
-        model = self._get_vosk_model()
 
         with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
             if wf.getnchannels() != 1 or wf.getsampwidth() != 2:
                 raise ValueError("Âm thanh phải ở định dạng WAV PCM 16-bit mono.")
+            src_rate = wf.getframerate()
+            raw_frames = wf.readframes(wf.getnframes())
 
-            rec = vosk.KaldiRecognizer(model, wf.getframerate())
-            parts = []
-            while True:
-                data = wf.readframes(4000)
-                if not data:
-                    break
-                if rec.AcceptWaveform(data):
-                    res = json.loads(rec.Result())
-                    if res.get("text"):
-                        parts.append(res["text"])
+        samples = np.frombuffer(raw_frames, dtype=np.int16).astype(np.float32) / 32768.0
+        if src_rate != 16000 and len(samples) > 0:
+            target_len = int(len(samples) * 16000 / src_rate)
+            x_old = np.linspace(0, len(samples) - 1, num=len(samples))
+            x_new = np.linspace(0, len(samples) - 1, num=target_len)
+            samples = np.interp(x_new, x_old, samples).astype(np.float32)
 
-            final_res = json.loads(rec.FinalResult())
-            if final_res.get("text"):
-                parts.append(final_res["text"])
-
-        return " ".join(parts).strip()
+        model = self._get_whisper_model()
+        segments = model.transcribe(samples, language=language)
+        text = " ".join(seg.text.strip() for seg in segments if seg.text and seg.text.strip()).strip()
+        text = re.sub(r"\[BLANK_AUDIO\]|\(âm thanh\)|\[âm thanh\]", "", text, flags=re.IGNORECASE).strip()
+        return text
 
     def synthesize(self, text: str) -> bytes:
         """Chuyển văn bản tiếng Việt thành dữ liệu âm thanh WAV bằng Piper TTS."""

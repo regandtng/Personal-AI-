@@ -23,7 +23,7 @@ class TestVoiceService(unittest.TestCase):
 
         recognized = voice_service.transcribe(wav_bytes, language="vi")
         print(f"\n[Voice Roundtrip] Original: {sample_text}")
-        print(f"[Voice Roundtrip] Vosk STT: {recognized}")
+        print(f"[Voice Roundtrip] Whisper : {recognized}")
         self.assertTrue(len(recognized) > 0, "Whisper phải nhận diện được văn bản từ file WAV")
 
 
