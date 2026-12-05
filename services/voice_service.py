@@ -25,7 +25,7 @@ class VoiceService:
 
     def __init__(self, base_dir: Path = BASE_DIR):
         self.base_dir = Path(base_dir)
-        self.whisper_model_path = self.base_dir / "models" / "whisper" / "ggml-base.bin"
+        self.whisper_model_path = self.base_dir / "models" / "whisper" / "ggml-small-q5_1.bin"
         self.piper_exe = self.base_dir / "bin" / "piper" / "piper" / "piper.exe"
         self.piper_model = self.base_dir / "models" / "piper" / "vi_VN-25hours_single-low.onnx"
         self._whisper_model: Optional[Any] = None
@@ -69,7 +69,11 @@ class VoiceService:
             samples = np.interp(x_new, x_old, samples).astype(np.float32)
 
         model = self._get_whisper_model()
-        segments = model.transcribe(samples, language=language)
+        segments = model.transcribe(
+            samples,
+            language=language,
+            initial_prompt="Xin chào, đây là câu hỏi tiếng Việt có dấu."
+        )
         text = " ".join(seg.text.strip() for seg in segments if seg.text and seg.text.strip()).strip()
         text = re.sub(r"\[BLANK_AUDIO\]|\(âm thanh\)|\[âm thanh\]", "", text, flags=re.IGNORECASE).strip()
         return text
