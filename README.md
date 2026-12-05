@@ -1,40 +1,65 @@
 # Personal AI (Local-first & 100% Offline-capable)
 
-Personal AI là trợ lý trí tuệ nhân tạo cá nhân chạy trực tiếp và độc lập trên máy tính cá nhân (Windows).
+Personal AI là trợ lý trí tuệ nhân tạo cá nhân chạy trực tiếp và độc lập trên máy tính cá nhân (Windows 11, CPU/16GB RAM).
 
 ## Nguyên tắc cốt lõi
-1. **Local-first & Offline-capable**: Mọi tính toán, lưu trữ và mô hình AI đều hoạt động cục bộ. Không gửi dữ liệu người dùng ra bên ngoài.
-2. **Resource-aware (Bảo vệ tài nguyên máy)**: Tích hợp `Resource Manager` theo dõi RAM và CPU liên tục, hỗ trợ giải phóng/hoán đổi model trên các máy cấu hình 16GB RAM.
-3. **Modular & Expandable**: Kiến trúc tách biệt rõ ràng giữa Core, Memory, Voice, Vision và Agent.
+1. **Local-first & Offline-capable**: Mọi tính toán, lưu trữ, bộ nhớ và giọng nói đều hoạt động cục bộ. Không gửi dữ liệu người dùng ra bên ngoài.
+2. **Resource-aware (Bảo vệ tài nguyên máy)**: Tích hợp `Resource Manager` theo dõi RAM và CPU liên tục, hỗ trợ giải phóng/hoán đổi model và cân bằng luồng CPU (`num_thread=8`, `num_ctx=4096`) cho máy 16GB RAM.
+3. **Modular & Expandable**: Kiến trúc tách biệt rõ ràng giữa Core, Memory & Context, Voice, và định hướng mở rộng sang Vision/Agent.
 4. **Human-in-the-loop**: Các tác vụ thay đổi hệ thống bắt buộc phải có sự xác nhận của người dùng.
 
 ---
 
-## Cấu trúc thư mục (Phiên bản v0.1)
+## Tính năng đã hoàn thành
+- **Giai đoạn 1 (AI Core & Desktop App):** Giao diện Desktop Windows (WebView2), streaming SSE từ Ollama, lưu lịch sử phiên SQLite, theo dõi RAM/CPU và nút giải phóng RAM.
+- **Giai đoạn 2 (Memory & Context Management):** Ký ức dài hạn bền vững, trích xuất thông tin tự động, quản lý ngữ cảnh hội thoại (8 module trong `memory/`: chọn lọc lịch sử/ký ức, tóm tắt hội thoại dài, nhận diện tham chiếu, Tool Router Calculator cộng dồn).
+- **Giai đoạn 3 (Voice 100% Offline):**
+  - **STT (Nghe tiếng Việt):** `pywhispercpp` + model Whisper Small (`ggml-small-q5_1.bin`), lọc khoảng lặng chống bịa chữ và giữ buffer chống cụt âm cuối.
+  - **TTS (Đọc tiếng Việt):** Piper TTS (`piper.exe`) + giọng tiếng Việt (`vi_VN-25hours_single-low.onnx`), hỗ trợ nút nghe từng câu và chế độ Tự đọc.
+
+---
+
+## Cấu trúc thư mục
 
 ```text
 PersonalAI/
 ├── app/
-│   ├── main.py              # FastAPI server (lắng nghe 127.0.0.1:8000)
-│   ├── api/routes.py        # Các API: /chat (SSE stream), /models, /status, /sessions
-│   └── ui/static/           # Giao diện WebUI 100% offline (HTML, CSS, JS thuần)
+│   ├── main.py                  # FastAPI server (127.0.0.1:8000)
+│   ├── api/routes.py            # API: /chat, /models, /sessions, /memories, /voice/*
+│   └── ui/static/               # Giao diện WebUI 100% offline (HTML, CSS, JS thuần)
 ├── core/
-│   ├── orchestrator.py      # Điều phối chung
-│   ├── ai_engine.py         # Streaming pipeline và ghi nhận thống kê tokens
-│   ├── ollama_client.py     # Kết nối Ollama local & lệnh giải phóng model
-│   ├── prompt_manager.py    # Xử lý ngữ cảnh và system prompt tiếng Việt
-│   └── config.py            # Đọc cấu hình từ settings.toml
+│   ├── orchestrator.py          # Điều phối phiên chat
+│   ├── ai_engine.py             # Streaming pipeline + tích hợp Context Manager
+│   ├── ollama_client.py         # Kết nối Ollama local & tinh chỉnh CPU/context
+│   ├── prompt_manager.py        # System prompt tiếng Việt
+│   └── config.py                # Đọc cấu hình từ config/settings.toml
 ├── database/
-│   └── sqlite_db.py         # SQLite lưu trữ phiên và tin nhắn
+│   └── sqlite_db.py             # SQLite lưu sessions, messages, memories
+├── memory/
+│   ├── memory_manager.py        # CRUD & trích xuất ký ức dài hạn
+│   ├── context_manager.py       # Điều phối pipeline ngữ cảnh
+│   ├── context_retriever.py     # Truy xuất history + memory + entity
+│   ├── context_selector.py      # Chọn lọc lịch sử và ký ức liên quan
+│   ├── context_summarizer.py    # Tóm tắt hội thoại dài
+│   ├── context_builder.py       # Xây dựng prompt cuối cùng
+│   ├── entity_resolver.py       # Nhận diện thực thể tham chiếu và trích số
+│   └── tool_router.py           # Calculator cộng dồn an toàn
 ├── services/
-│   ├── resource_manager.py  # Giám sát RAM & CPU (psutil)
-│   └── logger.py            # Ghi log nội bộ
+│   ├── voice_service.py         # STT (Whisper) & TTS (Piper) 100% offline
+│   ├── resource_manager.py      # Giám sát RAM & CPU (psutil)
+│   └── logger.py                # Ghi log nội bộ vào logs/
 ├── config/
-│   └── settings.toml        # Cấu hình toàn cục
+│   └── settings.toml            # Cấu hình toàn cục
 ├── tests/
-│   └── test_core.py         # Kiểm thử tự động
+│   ├── test_core.py
+│   ├── test_memory.py
+│   ├── test_context_management.py
+│   ├── test_exit_gate.py
+│   └── test_voice.py
+├── bin/                         # (Local, gitignored) Binary Piper Windows
+├── models/                      # (Local, gitignored) Model Whisper & Piper
 ├── requirements.txt
-└── run.py                   # Điểm khởi chạy 1-click
+└── run.py                       # Điểm khởi chạy Desktop App
 ```
 
 ---
@@ -43,32 +68,34 @@ PersonalAI/
 
 ### 1. Cài đặt Python Dependencies
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 ### 2. Cài đặt Ollama & Tải Model Local
-1. Tải và cài đặt Ollama cho Windows từ trang chủ: [https://ollama.com/download](https://ollama.com/download)
-2. Mở Command Prompt hoặc PowerShell, chạy lệnh:
+1. Tải và cài đặt Ollama cho Windows: [https://ollama.com/download](https://ollama.com/download)
+2. Tải mô hình mặc định (`gemma3:4b` tiếng Việt mượt, hoặc `qwen2.5:3b` nhẹ RAM hơn):
    ```bash
-   ollama pull qwen2.5:3b
+   ollama pull gemma3:4b
    ```
-*(Qwen2.5 3B là mô hình được tối ưu rất tốt cho tiếng Việt, tốn chỉ ~2.2 GB RAM).*
 
-### 3. Khởi chạy Personal AI (Windows Desktop App)
-Chỉ cần chạy lệnh:
+### 3. Chuẩn bị tài nguyên Voice Offline (tuỳ chọn nếu dùng Micro & Loa)
+- Đặt binary Windows của `piper` tại `bin/piper/piper/piper.exe`.
+- Đặt model STT Whisper tại `models/whisper/ggml-small-q5_1.bin`.
+- Đặt model giọng đọc Piper tiếng Việt tại `models/piper/vi_VN-25hours_single-low.onnx` (kèm `.onnx.json`).
+
+### 4. Khởi chạy Personal AI (Windows Desktop App)
 ```bash
 python run.py
 ```
-Ứng dụng sẽ tự động mở lên dưới dạng một **cửa sổ phần mềm Windows Desktop độc lập** (sử dụng Microsoft Edge WebView2 cực nhẹ, tốn chỉ ~35MB RAM).
-
-*(Nếu muốn chạy ở chế độ Web server truyền thống để mở bằng trình duyệt: `python run.py --web`)*
+*(Nếu muốn chạy ở chế độ Web server để mở bằng trình duyệt: `python run.py --web`)*
 
 ---
 
-## Đóng gói thành file cài đặt Windows (.exe)
-Khi muốn phân phối hoặc chạy 1-click mà không cần mở terminal:
+## Kiểm thử
 ```bash
-pip install pyinstaller
-pyinstaller --noconfirm --onedir --windowed --add-data "config;config" --add-data "app/ui/static;app/ui/static" run.py -n PersonalAI
+python tests/test_core.py
+python tests/test_memory.py
+python tests/test_context_management.py
+python tests/test_exit_gate.py
+python tests/test_voice.py
 ```
-File thực thi sẽ nằm trong thư mục `dist/PersonalAI/PersonalAI.exe`.
