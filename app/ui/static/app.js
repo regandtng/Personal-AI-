@@ -24,7 +24,21 @@ let audioContext = null;
 let mediaStream = null;
 let scriptProcessor = null;
 let recordedChunks = [];
-let currentAudio = null;
+const sharedAudio = new Audio();
+let currentAudioUrl = null;
+let currentTtsBtn = null;
+let currentTtsOrigText = "";
+
+function unlockAudioElement() {
+    // Mở khóa quyền autoplay của thẻ Audio dùng chung trong lượt tương tác của người dùng
+    if (sharedAudio.dataset.unlocked) return;
+    sharedAudio.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+    sharedAudio.play().then(() => {
+        sharedAudio.pause();
+        sharedAudio.currentTime = 0;
+        sharedAudio.dataset.unlocked = "1";
+    }).catch(() => {});
+}
 
 // Memory Tab DOM Elements
 const tabChats = document.getElementById("tab-chats");
@@ -396,6 +410,10 @@ chatForm.addEventListener("submit", async (e) => {
         await createNewSession();
     }
 
+    if (autoTtsEnabled) {
+        unlockAudioElement();
+    }
+
     // Append User Message
     appendMessageBubble("user", message);
     chatInput.value = "";
@@ -423,19 +441,24 @@ chatForm.addEventListener("submit", async (e) => {
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
+        let sseBuffer = "";
         let fullText = "";
+        let lastTtsBtn = null;
+        let autoTtsTriggered = false;
 
         while (true) {
             const { value, done } = await reader.read();
             if (done) break;
 
-            const textChunk = decoder.decode(value, { stream: true });
-            const lines = textChunk.split("\n");
+            sseBuffer += decoder.decode(value, { stream: true });
+            const lines = sseBuffer.split("\n");
+            sseBuffer = lines.pop() || "";
 
             for (const line of lines) {
-                if (line.startsWith("data: ")) {
+                const trimmedLine = line.trim();
+                if (trimmedLine.startsWith("data: ")) {
                     try {
-                        const payload = JSON.parse(line.slice(6));
+                        const payload = JSON.parse(trimmedLine.slice(6));
                         
                         if (payload.type === "token") {
                             fullText += payload.content;
@@ -464,12 +487,14 @@ chatForm.addEventListener("submit", async (e) => {
                                 const dur = (payload.stats.duration_ms / 1000).toFixed(2);
                                 metaDiv.textContent = `Model: ${payload.stats.model} · ${dur}s · ${payload.stats.tokens_out} tokens`;
                                 if (fullText) {
-                                    metaDiv.appendChild(createTtsButton(fullText));
+                                    lastTtsBtn = createTtsButton(fullText);
+                                    metaDiv.appendChild(lastTtsBtn);
                                 }
                                 assistantBubble.appendChild(metaDiv);
                             }
-                            if (autoTtsEnabled && fullText) {
-                                playTTS(fullText);
+                            if (autoTtsEnabled && fullText && !autoTtsTriggered) {
+                                autoTtsTriggered = true;
+                                playTTS(fullText, lastTtsBtn);
                             }
                         }
                     } catch (parseErr) {
@@ -477,6 +502,11 @@ chatForm.addEventListener("submit", async (e) => {
                     }
                 }
             }
+        }
+
+        if (autoTtsEnabled && fullText && !autoTtsTriggered) {
+            autoTtsTriggered = true;
+            playTTS(fullText, lastTtsBtn);
         }
 
         // Refresh sessions list to update timestamp & title
@@ -502,9 +532,10 @@ function setupVoiceControls() {
             autoTtsEnabled = !autoTtsEnabled;
             btnAutoTts.classList.toggle("active", autoTtsEnabled);
             btnAutoTts.textContent = autoTtsEnabled ? "🔊 Tự đọc: Bật" : "🔊 Tự đọc: Tắt";
-            if (!autoTtsEnabled && currentAudio) {
-                currentAudio.pause();
-                currentAudio = null;
+            if (autoTtsEnabled) {
+                unlockAudioElement();
+            } else {
+                stopCurrentTts();
             }
         });
     }
@@ -520,23 +551,42 @@ function setupVoiceControls() {
     }
 }
 
+function stopCurrentTts() {
+    sharedAudio.pause();
+    sharedAudio.currentTime = 0;
+    if (currentAudioUrl) {
+        URL.revokeObjectURL(currentAudioUrl);
+        currentAudioUrl = null;
+    }
+    if (currentTtsBtn) {
+        currentTtsBtn.textContent = currentTtsOrigText || "🔊 Nghe";
+        currentTtsBtn = null;
+    }
+}
+
 function createTtsButton(text) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "btn-tts-inline";
     btn.textContent = "🔊 Nghe";
     btn.title = "Đọc phản hồi bằng giọng nói cục bộ";
-    btn.addEventListener("click", () => playTTS(text, btn));
+    btn.addEventListener("click", () => {
+        if (currentTtsBtn === btn && !sharedAudio.paused) {
+            stopCurrentTts();
+            return;
+        }
+        playTTS(text, btn);
+    });
     return btn;
 }
 
 async function playTTS(text, btnEl = null) {
     if (!text || !text.trim()) return;
-    if (currentAudio) {
-        currentAudio.pause();
-        currentAudio = null;
-    }
-    const origText = btnEl ? btnEl.textContent : "";
+    stopCurrentTts();
+
+    const origText = btnEl ? btnEl.textContent : "🔊 Nghe";
+    currentTtsBtn = btnEl;
+    currentTtsOrigText = origText;
     if (btnEl) btnEl.textContent = "⏳ Đang tạo...";
 
     try {
@@ -548,18 +598,25 @@ async function playTTS(text, btnEl = null) {
         if (!res.ok) throw new Error("TTS lỗi " + res.status);
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
-        currentAudio = new Audio(url);
-        currentAudio.playbackRate = 1.25;
+        currentAudioUrl = url;
+        sharedAudio.src = url;
+        sharedAudio.playbackRate = 1.25;
         if (btnEl) btnEl.textContent = "⏹ Đang đọc";
-        currentAudio.onended = () => {
-            URL.revokeObjectURL(url);
-            if (btnEl) btnEl.textContent = origText;
-            currentAudio = null;
+        sharedAudio.onended = () => {
+            if (currentAudioUrl === url) {
+                URL.revokeObjectURL(url);
+                currentAudioUrl = null;
+            }
+            if (currentTtsBtn === btnEl && btnEl) {
+                btnEl.textContent = origText;
+                currentTtsBtn = null;
+            }
         };
-        await currentAudio.play();
+        await sharedAudio.play();
     } catch (e) {
         console.error("TTS error:", e);
         if (btnEl) btnEl.textContent = origText;
+        if (currentTtsBtn === btnEl) currentTtsBtn = null;
     }
 }
 
