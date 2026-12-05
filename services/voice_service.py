@@ -105,7 +105,7 @@ class VoiceService:
 
         return text
 
-    def synthesize(self, text: str) -> bytes:
+    def synthesize(self, text: str, length_scale: float = 0.8) -> bytes:
         """Chuyển văn bản tiếng Việt thành dữ liệu âm thanh WAV bằng Piper TTS."""
         if not (self.piper_exe.exists() and self.piper_model.exists()):
             raise RuntimeError("TTS cục bộ chưa sẵn sàng (thiếu piper.exe hoặc model tiếng Việt).")
@@ -122,6 +122,7 @@ class VoiceService:
             cmd = [
                 str(self.piper_exe),
                 "--model", str(self.piper_model),
+                "--length_scale", str(length_scale),
                 "--output_file", tmp_path,
             ]
             proc = subprocess.run(

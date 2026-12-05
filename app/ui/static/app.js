@@ -549,6 +549,7 @@ async function playTTS(text, btnEl = null) {
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
         currentAudio = new Audio(url);
+        currentAudio.playbackRate = 1.25;
         if (btnEl) btnEl.textContent = "⏹ Đang đọc";
         currentAudio.onended = () => {
             URL.revokeObjectURL(url);
