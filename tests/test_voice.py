@@ -26,6 +26,18 @@ class TestVoiceService(unittest.TestCase):
         print(f"[Voice Roundtrip] Whisper : {recognized}")
         self.assertTrue(len(recognized) > 0, "Whisper phải nhận diện được văn bản từ file WAV")
 
+    def test_03_silence_returns_empty(self):
+        import io
+        import wave
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes(b"\x00\x00" * 16000)  # 1 giây im lặng tuyệt đối
+        result = voice_service.transcribe(buf.getvalue(), language="vi")
+        self.assertEqual(result, "", "Âm thanh im lặng phải trả về rỗng, không được bịa chữ")
+
 
 if __name__ == "__main__":
     unittest.main()

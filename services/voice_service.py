@@ -62,11 +62,23 @@ class VoiceService:
             raw_frames = wf.readframes(wf.getnframes())
 
         samples = np.frombuffer(raw_frames, dtype=np.int16).astype(np.float32) / 32768.0
-        if src_rate != 16000 and len(samples) > 0:
+        if len(samples) == 0:
+            return ""
+
+        if src_rate != 16000:
             target_len = int(len(samples) * 16000 / src_rate)
+            if target_len == 0:
+                return ""
             x_old = np.linspace(0, len(samples) - 1, num=len(samples))
             x_new = np.linspace(0, len(samples) - 1, num=target_len)
             samples = np.interp(x_new, x_old, samples).astype(np.float32)
+
+        # Chống Whisper hallucination (bịa câu YouTube) khi im lặng hoặc đoạn thu quá ngắn
+        rms = float(np.sqrt(np.mean(samples ** 2)))
+        peak = float(np.max(np.abs(samples)))
+        if len(samples) < 4800 or (rms < 0.006 and peak < 0.03):
+            logger.debug(f"[VoiceService] Silence detected (len={len(samples)}, rms={rms:.5f}, peak={peak:.4f}), skipping STT")
+            return ""
 
         model = self._get_whisper_model()
         segments = model.transcribe(
@@ -76,6 +88,17 @@ class VoiceService:
         )
         text = " ".join(seg.text.strip() for seg in segments if seg.text and seg.text.strip()).strip()
         text = re.sub(r"\[BLANK_AUDIO\]|\(âm thanh\)|\[âm thanh\]", "", text, flags=re.IGNORECASE).strip()
+
+        # Lọc các câu hallucination kinh điển của Whisper khi năng lượng âm thanh rất yếu
+        hallucination_patterns = (
+            "la la school",
+            "hãy subscribe cho kênh",
+            "để không bỏ lỡ những video hấp dẫn",
+            "hãy đăng ký kênh",
+        )
+        if rms < 0.015 and any(p in text.lower() for p in hallucination_patterns):
+            return ""
+
         return text
 
     def synthesize(self, text: str) -> bytes:
