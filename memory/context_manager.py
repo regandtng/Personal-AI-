@@ -85,9 +85,9 @@ class ContextManager:
         if tool_result and tool_result.get("tool") == "calculator":
             aggregation_note = f"{aggregation_needed or 'tính toán'} → kết quả: {tool_result['output']}"
 
-        # 5. Xây dựng prompt cuối cùng
+        # 5. Xây dựng prompt cuối cùng (luôn giữ nguyên câu hỏi gốc của người dùng để tránh làm méo nghĩa)
         messages = builder.build(
-            new_user_message=resolved_message,
+            new_user_message=user_message,
             history=history,
             memory_context=memory_context,
             resolutions=resolutions,

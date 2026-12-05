@@ -72,7 +72,11 @@ class OllamaClient:
             "model": model,
             "messages": messages,
             "stream": True,
-            "keep_alive": keep_alive
+            "keep_alive": keep_alive,
+            "options": {
+                "temperature": 0.3,
+                "repeat_penalty": 1.15
+            }
         }
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:

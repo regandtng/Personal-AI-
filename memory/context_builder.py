@@ -56,16 +56,16 @@ class ContextBuilder:
                 "-> Hãy áp dụng thông tin trên để xưng hô và cá nhân hóa phản hồi."
             )
 
-        # Thêm ghi chú giải quyết đại từ
+        # Thêm ghi chú giải quyết đại từ (dạng gợi ý, không ép nếu câu hỏi đã có chủ ngữ rõ)
         if resolutions:
             resolution_lines = "\n".join(
-                f"- '{r['pronoun']}' → {r['referent']} ({r['context']})"
+                f"- '{r['pronoun']}' có thể đang nhắc tới: {r['referent']}"
                 for r in resolutions
             )
             full_system += (
-                f"\n\n[GIẢI QUYẾT ĐẠI TỪ / THỰC THỂ]:\n"
+                f"\n\n[GỢI Ý NGỮ CẢNH THAM CHIẾU]:\n"
                 f"{resolution_lines}\n"
-                "-> Khi trả lời, hãy sử dụng tên thực thể đã giải quyết thay cho đại từ."
+                "-> Chỉ tham khảo gợi ý trên nếu đại từ trong câu hỏi chưa rõ nghĩa; luôn ưu tiên đọc toàn bộ lịch sử hội thoại."
             )
 
         # Thêm ghi chú cộng dồn con số
