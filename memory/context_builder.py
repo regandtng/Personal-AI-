@@ -1,0 +1,98 @@
+"""
+context_builder.py
+Xây dựng danh sách messages cuối cùng (prompt) gửi tới LLM,
+bao gồm: system prompt, ngữ cảnh ký ức, thực thể đã giải quyết,
+lịch sử đã tóm tắt, và câu hỏi người dùng.
+"""
+from typing import List, Dict, Any, Optional
+from core.config import settings
+from core.prompt_manager import PromptManager
+from memory.context_summarizer import summarizer
+from services.logger import logger
+
+
+class ContextBuilder:
+    """
+    Ghép các thành phần ngữ cảnh thành prompt cuối cùng theo thứ tự:
+    1. System message (base prompt + memory block)
+    2. Entity resolution notes (nếu có)
+    3. Summarized conversation history
+    4. Latest user message
+    """
+
+    def __init__(self):
+        self.prompt_manager = PromptManager(base_system_prompt=settings.system_prompt)
+
+    def build(
+        self,
+        new_user_message: str,
+        history: List[Dict[str, Any]],
+        memory_context: Optional[str] = None,
+        resolutions: Optional[List[Dict[str, str]]] = None,
+        aggregation_note: Optional[str] = None,
+        numbers: Optional[List[Any]] = None,
+    ) -> List[Dict[str, str]]:
+        """
+        Xây dựng danh sách messages cuối cùng.
+
+        Tham số:
+        - new_user_message: câu hỏi gốc (sau khi đã giải quyết đại từ nếu có)
+        - history: lịch sử đã chọn (có thể đã tóm tắt)
+        - memory_context: chuỗi ký ức dài hạn đã định dạng
+        - resolutions: danh sách đại từ đã giải quyết
+        - aggregation_note: ghi chú yêu cầu cộng dồn (nếu có)
+        - numbers: danh sách con số đã trích xuất (dùng cho calculator)
+        """
+        messages: List[Dict[str, str]] = []
+
+        # 1. System message
+        full_system = settings.system_prompt
+
+        # Thêm block ký ức dài hạn
+        if memory_context:
+            full_system += (
+                f"\n\n[KÝ ỨC DÀI HẠN VỀ NGƯỜI DÙNG & DỰ ÁN]:\n"
+                f"{memory_context}\n"
+                "-> Hãy áp dụng thông tin trên để xưng hô và cá nhân hóa phản hồi."
+            )
+
+        # Thêm ghi chú giải quyết đại từ
+        if resolutions:
+            resolution_lines = "\n".join(
+                f"- '{r['pronoun']}' → {r['referent']} ({r['context']})"
+                for r in resolutions
+            )
+            full_system += (
+                f"\n\n[GIẢI QUYẾT ĐẠI TỪ / THỰC THỂ]:\n"
+                f"{resolution_lines}\n"
+                "-> Khi trả lời, hãy sử dụng tên thực thể đã giải quyết thay cho đại từ."
+            )
+
+        # Thêm ghi chú cộng dồn con số
+        if aggregation_note:
+            full_system += (
+                f"\n\n[YÊU CẦU TÍNH TOÁN / CỘNG DÔN]:\n"
+                f"Người dùng yêu cầu: {aggregation_note}.\n"
+                f"Con số đã tìm trong ngữ cảnh: {numbers if numbers else 'không có'}.\n"
+                "-> Hãy tính toán chính xác dựa trên các con số đã ghi trong lịch sử."
+            )
+
+        messages.append({"role": "system", "content": full_system})
+
+        # 2. Lịch sử hội thoại (đã qua xử lý chọn lọc / tóm tắt)
+        for msg in history:
+            role = msg.get("role", "user")
+            content = msg.get("content", "")
+            if role in ("user", "assistant", "system"):
+                messages.append({"role": role, "content": content})
+
+        # 3. Câu hỏi người dùng cuối cùng
+        messages.append({"role": "user", "content": new_user_message})
+
+        logger.debug(
+            f"[ContextBuilder] Built prompt with {len(messages)} messages "
+            f"(system=1, history={len(history)}, user=1)"
+        )
+        return messages
+
+builder = ContextBuilder()

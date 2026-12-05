@@ -1,10 +1,10 @@
 import time
 from typing import AsyncGenerator, Dict, Any, List
 from core.ollama_client import ollama_client
-from core.prompt_manager import prompt_manager
 from core.config import settings
 from database.sqlite_db import db
 from memory.memory_manager import memory_manager
+from memory.context_manager import context_manager
 from services.resource_manager import resource_manager
 from services.logger import logger
 
@@ -40,14 +40,10 @@ class AIEngine:
             yield {"type": "error", "content": err_msg}
             return
 
-        # 3. Retrieve past history from DB (most recent 30 messages)
-        raw_history = db.get_messages(session_id, limit=30)
-        history = [{"role": m["role"], "content": m["content"]} for m in raw_history]
-
-        # 4. Save user message to database
+        # 3. Lưu tin nhắn người dùng vào DB (làm nền cho lịch sử các lượt sau)
         db.add_message(session_id=session_id, role="user", content=user_message, model=selected_model)
 
-        # 5. Extract and update Long-term Memory if user asked to remember
+        # 4. Extract and save new long-term memory from this message (if any)
         extracted_mem = memory_manager.extract_from_user_message(user_message)
         if extracted_mem:
             yield {
@@ -55,17 +51,32 @@ class AIEngine:
                 "content": f"Đã lưu vào bộ nhớ: {extracted_mem['content']}"
             }
 
-        # 6. Retrieve relevant memory context for the prompt
-        memory_context = memory_manager.get_relevant_memory_context(user_message)
-
-        # 7. Build prompt with memory context injected
-        messages = prompt_manager.build_prompt_context(
-            history=history,
-            new_user_message=user_message,
-            memory_context=memory_context
+        # 5. Build full context via Context Manager (retrieval + selection +
+        #    summarization + entity resolution + tool routing + prompt building)
+        context = context_manager.build_context(
+            session_id=session_id,
+            user_message=user_message,
+            history_limit=50,
+            memory_limit=int(settings.context_max_memory_items),
         )
 
-        # 8. Stream tokens from Ollama
+        messages = context["messages"]
+        resolved_message = context["resolved_message"]
+        tool_result = context.get("tool_result")
+
+        # 5. Nếu Tool Router có kết quả (ví dụ calculator), inject vào prompt
+        #    dưới dạng tin nhắn assistant hệ thống trước câu hỏi người dùng.
+        if tool_result and tool_result.get("tool") == "calculator":
+            calc_note = (
+                f"[KẾ QUẢ CÔNG CỤ CALCULATOR]\n"
+                f"Biểu thức: {tool_result['input']}\n"
+                f"Kết quả: {tool_result['output']}\n"
+                f"Ghi chú: {tool_result.get('note', '')}\n"
+                "-> Hãy sử dụng kết quả trên để trả lời người dùng."
+            )
+            messages.insert(-1, {"role": "system", "content": calc_note})
+
+        # 6. Stream tokens from Ollama
         start_time = time.time()
         full_assistant_reply = ""
         tokens_in = 0
@@ -102,7 +113,8 @@ class AIEngine:
                     "tokens_in": tokens_in,
                     "tokens_out": tokens_out,
                     "duration_ms": duration_ms,
-                    "model": selected_model
+                    "model": selected_model,
+                    "context": context_manager.get_context_stats(context),
                 }
             }
 

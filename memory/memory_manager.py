@@ -77,14 +77,20 @@ class MemoryManager:
                 name = name_match.group(1).strip()
                 extra = name_match.group(2).strip() if name_match.group(2) else ""
                 name_words = name.lower().split()
-                # Ensure it doesn't contain interrogative words
-                if not any(qw in name_words for qw in ["ai", "gì", "không", "sao", "nào", "thế"]):
+                # Ensure it doesn't contain interrogative words or generic role words
+                invalid_words = ["ai", "gì", "không", "sao", "nào", "thế", "người", "ai đó"]
+                if not any(qw in name_words for qw in invalid_words):
                     if len(name.split()) <= 6:
                         fact = f"Tên người dùng là {name}"
                         if extra:
                             fact += f" ({extra})"
                         self.add_memory(category="user_profile", content=fact, keywords=name)
                         return {"category": "user_profile", "content": fact}
+                elif "người" in name_words and extra == "":
+                    # If user says "mình là người tạo ra bạn"
+                    fact = f"Người dùng là {name}"
+                    self.add_memory(category="user_profile", content=fact, keywords="tác giả người tạo")
+                    return {"category": "user_profile", "content": fact}
 
         # 3. Project declarations: "Tôi đang làm dự án [X]"
         proj_match = re.search(r"(?:tôi\s+đang\s+(?:làm|phát\s+triển)\s+dự\s+án)\s+(.+)", message, re.IGNORECASE)

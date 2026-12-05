@@ -43,4 +43,13 @@ class Settings:
 
         self.system_prompt = data.get("ai", {}).get("system_prompt", "Bạn là Personal AI trợ lý cục bộ.")
 
+        # Context Management settings
+        ctx = data.get("context", {})
+        self.context_max_history_tokens = ctx.get("max_history_tokens", 4000)
+        self.context_summary_threshold_percent = ctx.get("summary_threshold_percent", 80)
+        self.context_keep_recent_messages = ctx.get("keep_recent_messages", 10)
+        self.context_max_memory_items = ctx.get("max_memory_items", 6)
+        self.context_enable_tool_router = ctx.get("enable_tool_router", True)
+        self.context_calculator_enabled = ctx.get("calculator_enabled", True)
+
 settings = Settings()
