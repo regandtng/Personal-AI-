@@ -159,10 +159,10 @@ def get_vision_status():
 def capture_screen(req: Optional[CaptureScreenRequest] = None):
     try:
         if req and req.auto_screen:
-            # Chụp toàn màn hình (không bó hẹp vào CMD) kèm danh sách toàn bộ cửa sổ đang mở
-            return vision_service.capture_screen(hide_self=True, focus_window=False)
+            # Dùng PrintWindow chụp thẳng cửa sổ nền (không ẩn/chớp Personal AI) + fallback toàn màn hình
+            return vision_service.capture_screen(hide_self=False, focus_window=True)
         if req:
-            return vision_service.capture_screen(hide_self=req.hide_self, focus_window=req.focus_window)
+            return vision_service.capture_screen(hide_self=False, focus_window=req.focus_window)
         return vision_service.capture_screen()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Không thể chụp màn hình: {str(e)}")
@@ -188,10 +188,10 @@ def get_vision_status():
 def capture_screen(req: Optional[CaptureScreenRequest] = None):
     try:
         if req and req.auto_screen:
-            # Chụp toàn màn hình (không bó hẹp vào CMD) kèm danh sách toàn bộ cửa sổ đang mở
-            return vision_service.capture_screen(hide_self=True, focus_window=False)
+            # Dùng PrintWindow chụp thẳng cửa sổ nền (không ẩn/chớp Personal AI) + fallback toàn màn hình
+            return vision_service.capture_screen(hide_self=False, focus_window=True)
         if req:
-            return vision_service.capture_screen(hide_self=req.hide_self, focus_window=req.focus_window)
+            return vision_service.capture_screen(hide_self=False, focus_window=req.focus_window)
         return vision_service.capture_screen()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Không thể chụp màn hình: {str(e)}")

@@ -217,6 +217,7 @@ class VisionService:
                 return True
 
             windows.append({
+                "hwnd": int(hwnd),
                 "app_name": app_name,
                 "title": title,
                 "rect": (rect.left, rect.top, rect.right, rect.bottom),
@@ -262,6 +263,91 @@ class VisionService:
             return f"{base} ({total_count} cửa sổ)"
         return base
 
+    @staticmethod
+    def _capture_window_printwindow(hwnd: int, rect: tuple) -> Optional[Any]:
+        """
+        Chụp nội dung cửa sổ nền trực tiếp qua Win32 PrintWindow (PW_RENDERFULLCONTENT=2)
+        mà không cần ẩn hoặc chuyển khỏi cửa sổ Personal AI.
+        """
+        if sys.platform != "win32" or not hwnd:
+            return None
+
+        from PIL import Image
+
+        class BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [
+                ("biSize", ctypes.wintypes.DWORD),
+                ("biWidth", ctypes.wintypes.LONG),
+                ("biHeight", ctypes.wintypes.LONG),
+                ("biPlanes", ctypes.wintypes.WORD),
+                ("biBitCount", ctypes.wintypes.WORD),
+                ("biCompression", ctypes.wintypes.DWORD),
+                ("biSizeImage", ctypes.wintypes.DWORD),
+                ("biXPelsPerMeter", ctypes.wintypes.LONG),
+                ("biYPelsPerMeter", ctypes.wintypes.LONG),
+                ("biClrUsed", ctypes.wintypes.DWORD),
+                ("biClrImportant", ctypes.wintypes.DWORD),
+            ]
+
+        w = rect[2] - rect[0]
+        h = rect[3] - rect[1]
+        if w < 100 or h < 100:
+            return None
+
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+        hwnd_dc = user32.GetWindowDC(hwnd)
+        if not hwnd_dc:
+            return None
+
+        mem_dc = None
+        bitmap = None
+        old_obj = None
+        try:
+            mem_dc = gdi32.CreateCompatibleDC(hwnd_dc)
+            bitmap = gdi32.CreateCompatibleBitmap(hwnd_dc, w, h)
+            if not mem_dc or not bitmap:
+                return None
+            old_obj = gdi32.SelectObject(mem_dc, bitmap)
+
+            # PW_RENDERFULLCONTENT = 2: chụp cả nội dung hardware-accelerated của cửa sổ phía sau
+            ok = user32.PrintWindow(hwnd, mem_dc, 2)
+            if not ok:
+                ok = user32.PrintWindow(hwnd, mem_dc, 0)
+            if not ok:
+                return None
+
+            bmi = BITMAPINFOHEADER()
+            bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+            bmi.biWidth = w
+            bmi.biHeight = -h  # Top-down DIB
+            bmi.biPlanes = 1
+            bmi.biBitCount = 32
+            bmi.biCompression = 0  # BI_RGB
+
+            buf = ctypes.create_string_buffer(w * h * 4)
+            lines = gdi32.GetDIBits(mem_dc, bitmap, 0, h, buf, ctypes.byref(bmi), 0)
+            if lines != h:
+                return None
+
+            img = Image.frombuffer("RGB", (w, h), buf, "raw", "BGRX", 0, 1).copy()
+            # Kiểm tra nếu ảnh bị đen/trắng hoàn toàn (app chặn PrintWindow) -> trả None để fallback
+            extrema = img.getextrema()
+            if all(lo == hi for lo, hi in extrema):
+                return None
+            return img
+        except Exception as e:
+            logger.debug(f"[VisionService] PrintWindow error: {e}")
+            return None
+        finally:
+            if old_obj and mem_dc:
+                gdi32.SelectObject(mem_dc, old_obj)
+            if bitmap:
+                gdi32.DeleteObject(bitmap)
+            if mem_dc:
+                gdi32.DeleteDC(mem_dc)
+            user32.ReleaseDC(hwnd, hwnd_dc)
+
     def capture_screen(
         self,
         max_dim: int = 1400,
@@ -270,30 +356,26 @@ class VisionService:
         focus_window: bool = False,
     ) -> Dict[str, Any]:
         """
-        Chụp toàn màn hình (hoặc cửa sổ đích nếu focus_window=True) kèm danh sách các ứng dụng đang mở.
-        Khi hide_self=True, tạm ẩn cửa sổ Personal AI ~0.16s để không tự che nội dung phía sau.
+        Chụp màn hình hoặc chụp trực tiếp cửa sổ nền qua PrintWindow (không ẩn, không chuyển cửa sổ)
+        kèm danh sách toàn bộ ứng dụng đang mở.
         """
         from PIL import Image, ImageGrab
 
         self._ensure_windows_dpi_aware()
-        hid_window = False
-        try:
-            if hide_self and self._desktop_window is not None:
-                try:
-                    self._desktop_window.hide()
-                    hid_window = True
-                    time.sleep(0.16)
-                except Exception as e:
-                    logger.debug(f"[VisionService] Không thể tạm ẩn cửa sổ: {e}")
+        open_windows = self.get_open_windows()
+        visible_windows = [w for w in open_windows if not w.get("minimized")]
+        non_terminal = [
+            w for w in visible_windows
+            if w.get("app_name", "").lower() not in TERMINAL_LAUNCHER_PROCESSES
+        ]
+        bg_win = non_terminal[0] if non_terminal else (visible_windows[0] if visible_windows else None)
 
-            open_windows = self.get_open_windows()
-            visible_windows = [w for w in open_windows if not w.get("minimized")]
-            non_terminal = [
-                w for w in visible_windows
-                if w.get("app_name", "").lower() not in TERMINAL_LAUNCHER_PROCESSES
-            ]
-            bg_win = non_terminal[0] if non_terminal else (visible_windows[0] if visible_windows else None)
+        screenshot = None
+        # Khi focus_window=True, ưu tiên chụp trực tiếp cửa sổ phía sau bằng PrintWindow (không làm nháy Personal AI)
+        if focus_window and bg_win and bg_win.get("hwnd") and bg_win.get("rect"):
+            screenshot = self._capture_window_printwindow(bg_win["hwnd"], bg_win["rect"])
 
+        if screenshot is None:
             try:
                 screenshot = ImageGrab.grab(all_screens=False)
             except OSError:
@@ -305,12 +387,6 @@ class VisionService:
                 cl, ct, cr, cb = max(0, l), max(0, t), min(sw, r), min(sh, b)
                 if (cr - cl) >= 400 and (cb - ct) >= 300:
                     screenshot = screenshot.crop((cl, ct, cr, cb))
-        finally:
-            if hid_window and self._desktop_window is not None:
-                try:
-                    self._desktop_window.show()
-                except Exception as e:
-                    logger.debug(f"[VisionService] Không thể hiện lại cửa sổ: {e}")
 
         if screenshot.mode != "RGB":
             screenshot = screenshot.convert("RGB")

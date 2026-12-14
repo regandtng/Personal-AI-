@@ -193,7 +193,7 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
         self.assertEqual(meta["mode"], "auto_screen")
         self.assertEqual(meta["window"], "Visual Studio Code - app.js (3 cửa sổ)")
 
-    def test_09_capture_screen_hide_self_and_skip_cmd_priority(self):
+    def test_09_capture_screen_printwindow_no_hide_and_skip_cmd(self):
         calls = []
 
         class FakeWindow:
@@ -203,26 +203,29 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
             def show(self):
                 calls.append("show")
 
-        fake_screen = Image.new("RGB", (1920, 1080), (20, 30, 40))
+        fake_win_img = Image.new("RGB", (1200, 800), (45, 90, 140))
         fake_windows = [
-            {"app_name": "cmd.exe", "title": "Command Prompt - python run.py", "rect": (0, 0, 800, 500), "minimized": False},
-            {"app_name": "Code.exe", "title": "app.js - Visual Studio Code", "rect": (100, 50, 1100, 850), "minimized": False},
-            {"app_name": "chrome.exe", "title": "Google Chrome", "rect": (0, 0, 1920, 1080), "minimized": True},
+            {"hwnd": 111, "app_name": "cmd.exe", "title": "Command Prompt - python run.py", "rect": (0, 0, 800, 500), "minimized": False},
+            {"hwnd": 222, "app_name": "Code.exe", "title": "app.js - Visual Studio Code", "rect": (100, 50, 1300, 850), "minimized": False},
+            {"hwnd": 333, "app_name": "chrome.exe", "title": "Google Chrome", "rect": (0, 0, 1920, 1080), "minimized": True},
         ]
 
         vision_service.register_window(FakeWindow())
         try:
             with patch.object(vision_service, "get_open_windows", return_value=fake_windows), \
-                 patch("PIL.ImageGrab.grab", return_value=fake_screen):
-                res = vision_service.capture_screen(hide_self=True, focus_window=False)
+                 patch.object(vision_service, "_capture_window_printwindow", return_value=fake_win_img) as mock_pw:
+                res = vision_service.capture_screen(hide_self=False, focus_window=True)
         finally:
             vision_service.register_window(None)
 
-        self.assertEqual(calls, ["hide", "show"])
+        # Tuyệt đối không ẩn/hiện làm chớp chuyển cửa sổ
+        self.assertEqual(calls, [])
+        mock_pw.assert_called_once_with(222, (100, 50, 1300, 850))
         self.assertEqual(res["app_name"], "Code.exe")
         self.assertEqual(res["open_windows_count"], 3)
         self.assertIn("3 cửa sổ", res["window_label"])
-        self.assertEqual(res["width"], 1400)
+        self.assertEqual(res["width"], 1200)
+        self.assertEqual(res["height"], 800)
 
 
 if __name__ == "__main__":
