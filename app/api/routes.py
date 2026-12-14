@@ -19,6 +19,7 @@ class ChatRequest(BaseModel):
     images: Optional[List[str]] = None
     auto_screen: bool = False
     screen_window: Optional[str] = None
+    open_windows: Optional[List[dict]] = None
 
 class CaptureScreenRequest(BaseModel):
     auto_screen: bool = False
@@ -115,7 +116,8 @@ async def chat_endpoint(req: ChatRequest):
             model=req.model,
             images=req.images,
             auto_screen=req.auto_screen,
-            screen_window=req.screen_window
+            screen_window=req.screen_window,
+            open_windows=req.open_windows
         ):
             # Server-Sent Event format: data: {json}\n\n
             yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
@@ -157,7 +159,8 @@ def get_vision_status():
 def capture_screen(req: Optional[CaptureScreenRequest] = None):
     try:
         if req and req.auto_screen:
-            return vision_service.capture_screen(hide_self=True, focus_window=True)
+            # Chụp toàn màn hình (không bó hẹp vào CMD) kèm danh sách toàn bộ cửa sổ đang mở
+            return vision_service.capture_screen(hide_self=True, focus_window=False)
         if req:
             return vision_service.capture_screen(hide_self=req.hide_self, focus_window=req.focus_window)
         return vision_service.capture_screen()
@@ -185,7 +188,8 @@ def get_vision_status():
 def capture_screen(req: Optional[CaptureScreenRequest] = None):
     try:
         if req and req.auto_screen:
-            return vision_service.capture_screen(hide_self=True, focus_window=True)
+            # Chụp toàn màn hình (không bó hẹp vào CMD) kèm danh sách toàn bộ cửa sổ đang mở
+            return vision_service.capture_screen(hide_self=True, focus_window=False)
         if req:
             return vision_service.capture_screen(hide_self=req.hide_self, focus_window=req.focus_window)
         return vision_service.capture_screen()

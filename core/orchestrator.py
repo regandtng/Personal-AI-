@@ -40,7 +40,8 @@ class Orchestrator:
         model: str | None = None,
         images: List[str] | None = None,
         auto_screen: bool = False,
-        screen_window: str | None = None
+        screen_window: str | None = None,
+        open_windows: List[Dict[str, Any]] | None = None
     ) -> AsyncGenerator[Dict[str, Any], None]:
         # Ensure session exists
         session = db.get_session(session_id)
@@ -52,7 +53,13 @@ class Orchestrator:
             db.create_session(session_id, short_title or "Cuộc trò chuyện mới")
 
         async for chunk in ai_engine.generate_response_stream(
-            session_id, message, model, images=images, auto_screen=auto_screen, screen_window=screen_window
+            session_id,
+            message,
+            model,
+            images=images,
+            auto_screen=auto_screen,
+            screen_window=screen_window,
+            open_windows=open_windows
         ):
             yield chunk
 

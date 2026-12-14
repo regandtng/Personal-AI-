@@ -486,6 +486,7 @@ chatForm.addEventListener("submit", async (e) => {
 
     let isAutoScreen = false;
     let screenWindow = null;
+    let openWindows = null;
     if (autoVisionEnabled && sentImages.length === 0) {
         try {
             const capRes = await fetch("/api/vision/capture", {
@@ -499,6 +500,7 @@ chatForm.addEventListener("submit", async (e) => {
                     sentImages = [capData.data_url];
                     isAutoScreen = true;
                     screenWindow = capData.window_label || "Màn hình Desktop";
+                    openWindows = Array.isArray(capData.open_windows) ? capData.open_windows : null;
                 }
             }
         } catch (capErr) {
@@ -529,7 +531,8 @@ chatForm.addEventListener("submit", async (e) => {
                 model: modelSelect.value,
                 images: sentImages,
                 auto_screen: isAutoScreen,
-                screen_window: screenWindow
+                screen_window: screenWindow,
+                open_windows: openWindows
             })
         });
 

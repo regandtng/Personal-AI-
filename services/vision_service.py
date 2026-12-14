@@ -2,8 +2,8 @@
 services/vision_service.py
 Dịch vụ Xử lý Ảnh & Màn hình 100% Offline (Giai đoạn 4 - Vision / Screen Copilot):
 - Chuẩn hóa, resize & nén ảnh tối ưu cho CPU/16GB RAM trước khi gửi vào LLM (gemma3:4b)
-- Nhận diện cửa sổ ứng dụng đang làm việc qua Windows API (Active Window Awareness)
-- Chụp màn hình / cửa sổ đang mở mà không bị chính Personal AI che khuất
+- Liệt kê toàn bộ cửa sổ ứng dụng đang mở trên Windows theo Z-order (biết rõ số lượng & ứng dụng nào đang hiển thị)
+- Chụp toàn màn hình sạch không bị Personal AI che khuất
 """
 import base64
 import ctypes
@@ -11,7 +11,7 @@ import ctypes.wintypes
 import io
 import sys
 import time
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional
 
 from services.logger import logger
 
@@ -34,11 +34,29 @@ IGNORED_WINDOW_TITLES = {
     "MSCTFIME UI",
     "Windows Input Experience",
     "Microsoft Text Input Application",
+    "DesktopWindowXamlSource",
+    "PopupHost",
+}
+
+IGNORED_PROCESS_NAMES = {
+    "textinputhost.exe",
+    "shellexperiencehost.exe",
+    "searchhost.exe",
+    "startmenuexperiencehost.exe",
+    "lockapp.exe",
+}
+
+TERMINAL_LAUNCHER_PROCESSES = {
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "windowsterminal.exe",
+    "conhost.exe",
 }
 
 
 class VisionService:
-    """Quản lý xử lý hình ảnh, nhận diện cửa sổ và chụp màn hình cục bộ."""
+    """Quản lý xử lý hình ảnh, nhận diện cửa sổ ứng dụng và chụp màn hình cục bộ."""
 
     def __init__(self):
         self._desktop_window: Optional[Any] = None
@@ -80,7 +98,7 @@ class VisionService:
     def prepare_image_base64(
         self,
         image_input: str,
-        max_dim: int = 1024,
+        max_dim: int = 1280,
         quality: int = 85,
     ) -> str:
         """
@@ -151,22 +169,22 @@ class VisionService:
             except Exception:
                 pass
 
-    def get_active_background_window(self, exclude_prefix: str = "Personal AI") -> Optional[Dict[str, Any]]:
+    def get_open_windows(self, exclude_prefix: str = "Personal AI") -> List[Dict[str, Any]]:
         """
-        Tìm cửa sổ ứng dụng trên cùng (không tính Personal AI) theo Z-order Windows.
-        Trả về {app_name, title, rect: (left, top, right, bottom)} hoặc None.
+        Liệt kê toàn bộ cửa sổ ứng dụng đang mở trên Windows theo Z-order (từ trên xuống dưới).
+        Mỗi phần tử: {app_name, title, rect, minimized}.
         """
         if sys.platform != "win32":
-            return None
+            return []
 
         self._ensure_windows_dpi_aware()
         user32 = ctypes.windll.user32
-        found: List[Dict[str, Any]] = []
+        windows: List[Dict[str, Any]] = []
 
         WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
 
         def enum_cb(hwnd, _lparam):
-            if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            if not user32.IsWindowVisible(hwnd):
                 return True
             length = user32.GetWindowTextLengthW(hwnd)
             if length <= 0:
@@ -177,12 +195,13 @@ class VisionService:
             if not title or title in IGNORED_WINDOW_TITLES or title.startswith(exclude_prefix):
                 return True
 
+            minimized = bool(user32.IsIconic(hwnd))
             rect = ctypes.wintypes.RECT()
             if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
                 return True
             width = rect.right - rect.left
             height = rect.bottom - rect.top
-            if width < 300 or height < 200:
+            if not minimized and (width < 220 or height < 150):
                 return True
 
             pid = ctypes.wintypes.DWORD()
@@ -194,44 +213,65 @@ class VisionService:
             except Exception:
                 pass
 
-            found.append({
+            if app_name.lower() in IGNORED_PROCESS_NAMES:
+                return True
+
+            windows.append({
                 "app_name": app_name,
                 "title": title,
                 "rect": (rect.left, rect.top, rect.right, rect.bottom),
+                "minimized": minimized,
             })
-            return False  # Dừng ngay khi gặp cửa sổ hợp lệ đầu tiên trên cùng
+            return True
 
         try:
             user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
         except Exception as e:
             logger.debug(f"[VisionService] EnumWindows error: {e}")
+
+        return windows
+
+    def get_active_background_window(self, exclude_prefix: str = "Personal AI") -> Optional[Dict[str, Any]]:
+        """
+        Chọn cửa sổ ứng dụng hiển thị nổi bật nhất (ưu tiên ứng dụng thực tế thay vì cửa sổ CMD/Terminal
+        khởi chạy nếu phía sau còn có ứng dụng khác đang hiển thị).
+        """
+        windows = self.get_open_windows(exclude_prefix=exclude_prefix)
+        visible = [w for w in windows if not w.get("minimized")]
+        if not visible:
             return None
 
-        return found[0] if found else None
+        non_terminal = [
+            w for w in visible
+            if w.get("app_name", "").lower() not in TERMINAL_LAUNCHER_PROCESSES
+        ]
+        return non_terminal[0] if non_terminal else visible[0]
 
     @staticmethod
-    def format_window_label(win_info: Optional[Dict[str, Any]]) -> str:
-        """Định dạng tên ngắn gọn của cửa sổ đang quan sát."""
-        if not win_info:
-            return "Màn hình Desktop"
-        title = win_info.get("title", "").strip()
-        app_name = win_info.get("app_name", "").replace(".exe", "").strip()
-        if title:
-            short_title = title if len(title) <= 48 else title[:45] + "..."
-            return short_title
-        return app_name or "Màn hình Desktop"
+    def format_window_label(win_info: Optional[Dict[str, Any]], total_count: int = 0) -> str:
+        """Định dạng nhãn ngắn gọn về màn hình & số lượng ứng dụng đang mở."""
+        base = "Màn hình Desktop"
+        if win_info:
+            title = win_info.get("title", "").strip()
+            app_name = win_info.get("app_name", "").replace(".exe", "").strip()
+            if title:
+                base = title if len(title) <= 42 else title[:39] + "..."
+            elif app_name:
+                base = app_name
+        if total_count > 1:
+            return f"{base} ({total_count} cửa sổ)"
+        return base
 
     def capture_screen(
         self,
-        max_dim: int = 1280,
+        max_dim: int = 1400,
         quality: int = 85,
         hide_self: bool = False,
         focus_window: bool = False,
     ) -> Dict[str, Any]:
         """
-        Chụp màn hình (hoặc cửa sổ đang mở phía sau) và trả về bản nén kèm thông tin cửa sổ.
-        Khi hide_self=True và có cửa sổ Desktop gắn kết, tạm ẩn cửa sổ Personal AI ~0.15s
-        để không tự che mất nội dung phía sau.
+        Chụp toàn màn hình (hoặc cửa sổ đích nếu focus_window=True) kèm danh sách các ứng dụng đang mở.
+        Khi hide_self=True, tạm ẩn cửa sổ Personal AI ~0.16s để không tự che nội dung phía sau.
         """
         from PIL import Image, ImageGrab
 
@@ -246,24 +286,25 @@ class VisionService:
                 except Exception as e:
                     logger.debug(f"[VisionService] Không thể tạm ẩn cửa sổ: {e}")
 
-            bg_win = self.get_active_background_window()
+            open_windows = self.get_open_windows()
+            visible_windows = [w for w in open_windows if not w.get("minimized")]
+            non_terminal = [
+                w for w in visible_windows
+                if w.get("app_name", "").lower() not in TERMINAL_LAUNCHER_PROCESSES
+            ]
+            bg_win = non_terminal[0] if non_terminal else (visible_windows[0] if visible_windows else None)
 
             try:
                 screenshot = ImageGrab.grab(all_screens=False)
             except OSError:
                 screenshot = ImageGrab.grab(all_screens=True)
 
-            # Nếu bật focus_window và cửa sổ nền có tọa độ hợp lệ trong màn hình chính, crop để chữ sắc nét hơn
             if focus_window and bg_win and bg_win.get("rect"):
                 l, t, r, b = bg_win["rect"]
                 sw, sh = screenshot.size
-                cl = max(0, l)
-                ct = max(0, t)
-                cr = min(sw, r)
-                cb = min(sh, b)
+                cl, ct, cr, cb = max(0, l), max(0, t), min(sw, r), min(sh, b)
                 if (cr - cl) >= 400 and (cb - ct) >= 300:
                     screenshot = screenshot.crop((cl, ct, cr, cb))
-                    max_dim = max(max_dim, 1400)
         finally:
             if hid_window and self._desktop_window is not None:
                 try:
@@ -280,8 +321,17 @@ class VisionService:
         screenshot.save(out, format="JPEG", quality=quality, optimize=True)
         b64_str = base64.b64encode(out.getvalue()).decode("ascii")
         width, height = screenshot.size
-        win_label = self.format_window_label(bg_win)
-        logger.info(f"[VisionService] Captured '{win_label}' ({width}x{height}, {len(b64_str)} b64 chars)")
+
+        summary_windows = [
+            {
+                "app": w.get("app_name", "").replace(".exe", "") or "App",
+                "title": w.get("title", ""),
+                "minimized": bool(w.get("minimized", False)),
+            }
+            for w in open_windows[:15]
+        ]
+        win_label = self.format_window_label(bg_win, total_count=len(open_windows))
+        logger.info(f"[VisionService] Captured '{win_label}' ({width}x{height}, open={len(open_windows)})")
         return {
             "image_b64": b64_str,
             "data_url": f"data:image/jpeg;base64,{b64_str}",
@@ -290,6 +340,8 @@ class VisionService:
             "window_title": bg_win.get("title", "") if bg_win else "",
             "app_name": bg_win.get("app_name", "") if bg_win else "",
             "window_label": win_label,
+            "open_windows": summary_windows,
+            "open_windows_count": len(open_windows),
         }
 
 

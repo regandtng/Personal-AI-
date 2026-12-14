@@ -162,11 +162,16 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
             events = []
             async for ev in ai_engine.generate_response_stream(
                 session_id=self.session_id,
-                user_message="Trên màn hình đang mở gì?",
+                user_message="Máy đang mở bao nhiêu ứng dụng và đang ở app nào?",
                 model="gemma3:4b",
                 images=[sample_url],
                 auto_screen=True,
-                screen_window="Visual Studio Code - app.js",
+                screen_window="Visual Studio Code - app.js (3 cửa sổ)",
+                open_windows=[
+                    {"app": "Code", "title": "app.js - Visual Studio Code", "minimized": False},
+                    {"app": "chrome", "title": "YouTube - Google Chrome", "minimized": False},
+                    {"app": "cmd", "title": "Command Prompt", "minimized": True},
+                ],
             ):
                 events.append(ev)
             return events
@@ -177,16 +182,18 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
 
         msgs = captured_calls[0]["messages"]
         self.assertEqual(msgs[-2]["role"], "system")
-        self.assertIn("NGỮ CẢNH MÀN HÌNH TỰ ĐỘNG", msgs[-2]["content"])
+        self.assertIn("NGỮ CẢNH MÀN HÌNH", msgs[-2]["content"])
         self.assertIn("Visual Studio Code - app.js", msgs[-2]["content"])
+        self.assertIn("Tổng số chương trình/cửa sổ đang mở trên máy: 3", msgs[-2]["content"])
+        self.assertIn("YouTube - Google Chrome", msgs[-2]["content"])
         self.assertIn("images", msgs[-1])
 
         saved = db.get_messages(self.session_id)
         meta = json.loads(saved[0]["images_json"])
         self.assertEqual(meta["mode"], "auto_screen")
-        self.assertEqual(meta["window"], "Visual Studio Code - app.js")
+        self.assertEqual(meta["window"], "Visual Studio Code - app.js (3 cửa sổ)")
 
-    def test_09_capture_screen_hide_self_and_focus_window(self):
+    def test_09_capture_screen_hide_self_and_skip_cmd_priority(self):
         calls = []
 
         class FakeWindow:
@@ -197,20 +204,25 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
                 calls.append("show")
 
         fake_screen = Image.new("RGB", (1920, 1080), (20, 30, 40))
-        fake_bg = {"app_name": "Code.exe", "title": "app.js - Visual Studio Code", "rect": (100, 50, 1100, 850)}
+        fake_windows = [
+            {"app_name": "cmd.exe", "title": "Command Prompt - python run.py", "rect": (0, 0, 800, 500), "minimized": False},
+            {"app_name": "Code.exe", "title": "app.js - Visual Studio Code", "rect": (100, 50, 1100, 850), "minimized": False},
+            {"app_name": "chrome.exe", "title": "Google Chrome", "rect": (0, 0, 1920, 1080), "minimized": True},
+        ]
 
         vision_service.register_window(FakeWindow())
         try:
-            with patch.object(vision_service, "get_active_background_window", return_value=fake_bg), \
+            with patch.object(vision_service, "get_open_windows", return_value=fake_windows), \
                  patch("PIL.ImageGrab.grab", return_value=fake_screen):
-                res = vision_service.capture_screen(hide_self=True, focus_window=True)
+                res = vision_service.capture_screen(hide_self=True, focus_window=False)
         finally:
             vision_service.register_window(None)
 
         self.assertEqual(calls, ["hide", "show"])
-        self.assertEqual(res["window_label"], "app.js - Visual Studio Code")
-        self.assertEqual(res["width"], 1000)
-        self.assertEqual(res["height"], 800)
+        self.assertEqual(res["app_name"], "Code.exe")
+        self.assertEqual(res["open_windows_count"], 3)
+        self.assertIn("3 cửa sổ", res["window_label"])
+        self.assertEqual(res["width"], 1400)
 
 
 if __name__ == "__main__":

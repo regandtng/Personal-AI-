@@ -21,7 +21,8 @@ class AIEngine:
         model: str | None = None,
         images: Optional[List[str]] = None,
         auto_screen: bool = False,
-        screen_window: Optional[str] = None
+        screen_window: Optional[str] = None,
+        open_windows: Optional[List[Dict[str, Any]]] = None
     ) -> AsyncGenerator[Dict[str, Any], None]:
         selected_model = model or self.default_model
         effective_message = (user_message or "").strip()
@@ -117,14 +118,24 @@ class AIEngine:
         # Đính kèm ảnh vào user message cuối cùng nếu có (chuẩn Ollama Vision API)
         if prepared_images and messages and messages[-1].get("role") == "user":
             if auto_screen:
-                win_hint = f" (cửa sổ đang mở: {screen_window})" if screen_window else ""
+                win_hint = f"\n- Cửa sổ chính đang hiển thị: {screen_window}" if screen_window else ""
+                windows_block = ""
+                if open_windows:
+                    lines = []
+                    for idx, w in enumerate(open_windows, 1):
+                        state = "Thu nhỏ" if w.get("minimized") else "Đang hiện trên màn hình"
+                        lines.append(f"  {idx}. [{state}] {w.get('app', 'App')} — {w.get('title', '')}")
+                    windows_block = (
+                        f"\n- Tổng số chương trình/cửa sổ đang mở trên máy: {len(open_windows)}"
+                        + "\n- Danh sách theo thứ tự từ trên xuống:\n"
+                        + "\n".join(lines)
+                    )
                 messages.insert(-1, {
                     "role": "system",
                     "content": (
-                        f"[NGỮ CẢNH MÀN HÌNH TỰ ĐỘNG]{win_hint}: Ảnh đính kèm là màn hình làm việc hiện tại của người dùng. "
-                        "Nếu câu hỏi liên quan đến nội dung, ứng dụng, chữ, giao diện hoặc lỗi đang hiển thị, "
-                        "hãy quan sát kỹ để trả lời trực tiếp; nếu chỉ là trò chuyện thông thường không "
-                        "liên quan đến màn hình thì trả lời tự nhiên."
+                        f"[NGỮ CẢNH MÀN HÌNH & ỨNG DỤNG ĐANG MỞ]:{win_hint}{windows_block}\n"
+                        "-> Ảnh đính kèm là toàn bộ màn hình hiện tại của người dùng. "
+                        "Hãy kết hợp danh sách ứng dụng trên và hình ảnh để trả lời chính xác người dùng đang mở bao nhiêu ứng dụng, đang hiển thị ở app nào, hoặc giải thích nội dung trên màn hình."
                     )
                 })
             messages[-1] = {**messages[-1], "images": prepared_images}
