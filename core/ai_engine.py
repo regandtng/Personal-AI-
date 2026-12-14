@@ -121,15 +121,28 @@ class AIEngine:
                 win_hint = f"\n- Cửa sổ chính đang hiển thị: {screen_window}" if screen_window else ""
                 windows_block = ""
                 if open_windows:
-                    lines = []
-                    for idx, w in enumerate(open_windows, 1):
-                        state = "Thu nhỏ" if w.get("minimized") else "Đang hiện trên màn hình"
-                        lines.append(f"  {idx}. [{state}] {w.get('app', 'App')} — {w.get('title', '')}")
-                    windows_block = (
-                        f"\n- Tổng số chương trình/cửa sổ đang mở trên máy: {len(open_windows)}"
-                        + "\n- Danh sách theo thứ tự từ trên xuống:\n"
-                        + "\n".join(lines)
-                    )
+                    visible_list = []
+                    minimized_list = []
+                    background_list = []
+                    for w in open_windows:
+                        label = f"{w.get('app', 'App')} — {w.get('title', '')}"
+                        st = w.get("state") or ("minimized" if w.get("minimized") else "visible")
+                        if st == "background":
+                            background_list.append(label)
+                        elif st == "minimized":
+                            minimized_list.append(label)
+                        else:
+                            visible_list.append(label)
+
+                    sections = [
+                        f"\n- Đang hiển thị trên màn hình ({len(visible_list)}): "
+                        + ("; ".join(visible_list) if visible_list else "Không có"),
+                        f"\n- Đang thu nhỏ dưới Taskbar ({len(minimized_list)}): "
+                        + ("; ".join(minimized_list) if minimized_list else "Không có"),
+                        f"\n- Đang chạy ngầm/ẩn của Windows ({len(background_list)}): "
+                        + ("; ".join(background_list) if background_list else "Không có"),
+                    ]
+                    windows_block = "".join(sections)
                 messages.insert(-1, {
                     "role": "system",
                     "content": (

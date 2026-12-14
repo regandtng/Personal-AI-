@@ -171,15 +171,19 @@ class VisionService:
 
     def get_open_windows(self, exclude_prefix: str = "Personal AI") -> List[Dict[str, Any]]:
         """
-        Liệt kê toàn bộ cửa sổ ứng dụng đang mở trên Windows theo Z-order (từ trên xuống dưới).
-        Mỗi phần tử: {app_name, title, rect, minimized}.
+        Liệt kê cửa sổ ứng dụng trên Windows theo Z-order và phân loại 3 trạng thái:
+        - visible: Đang hiển thị trên màn hình (DWMWA_CLOAKED == 0, không minimized)
+        - minimized: Đang mở nhưng thu nhỏ dưới Taskbar (IsIconic)
+        - background: Đang chạy ngầm / ẩn (DWMWA_CLOAKED != 0, ví dụ app UWP như Settings)
         """
         if sys.platform != "win32":
             return []
 
         self._ensure_windows_dpi_aware()
         user32 = ctypes.windll.user32
+        dwmapi = getattr(ctypes.windll, "dwmapi", None)
         windows: List[Dict[str, Any]] = []
+        seen_cloaked_titles = set()
 
         WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
 
@@ -195,13 +199,23 @@ class VisionService:
             if not title or title in IGNORED_WINDOW_TITLES or title.startswith(exclude_prefix):
                 return True
 
+            cloaked_val = 0
+            if dwmapi is not None:
+                try:
+                    cloaked = ctypes.c_int(0)
+                    hr = dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+                    if hr == 0:
+                        cloaked_val = cloaked.value
+                except Exception:
+                    pass
+
             minimized = bool(user32.IsIconic(hwnd))
             rect = ctypes.wintypes.RECT()
             if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
                 return True
             width = rect.right - rect.left
             height = rect.bottom - rect.top
-            if not minimized and (width < 220 or height < 150):
+            if not minimized and cloaked_val == 0 and (width < 220 or height < 150):
                 return True
 
             pid = ctypes.wintypes.DWORD()
@@ -216,12 +230,26 @@ class VisionService:
             if app_name.lower() in IGNORED_PROCESS_NAMES:
                 return True
 
+            if cloaked_val != 0:
+                state = "background"
+                # Gộp trùng cửa sổ UWP lồng nhau (ví dụ ApplicationFrameHost + SystemSettings cùng title)
+                key = title.lower()
+                if key in seen_cloaked_titles:
+                    return True
+                seen_cloaked_titles.add(key)
+            elif minimized:
+                state = "minimized"
+            else:
+                state = "visible"
+
             windows.append({
                 "hwnd": int(hwnd),
                 "app_name": app_name,
                 "title": title,
                 "rect": (rect.left, rect.top, rect.right, rect.bottom),
                 "minimized": minimized,
+                "cloaked": cloaked_val != 0,
+                "state": state,
             })
             return True
 
@@ -234,11 +262,11 @@ class VisionService:
 
     def get_active_background_window(self, exclude_prefix: str = "Personal AI") -> Optional[Dict[str, Any]]:
         """
-        Chọn cửa sổ ứng dụng hiển thị nổi bật nhất (ưu tiên ứng dụng thực tế thay vì cửa sổ CMD/Terminal
-        khởi chạy nếu phía sau còn có ứng dụng khác đang hiển thị).
+        Chọn cửa sổ ứng dụng thực sự đang hiển thị trên màn hình (state == 'visible'),
+        ưu tiên app làm việc trước khi xét tới CMD/Terminal khởi chạy.
         """
         windows = self.get_open_windows(exclude_prefix=exclude_prefix)
-        visible = [w for w in windows if not w.get("minimized")]
+        visible = [w for w in windows if w.get("state", "visible" if not w.get("minimized") else "minimized") == "visible"]
         if not visible:
             return None
 
@@ -350,20 +378,23 @@ class VisionService:
 
     def capture_screen(
         self,
-        max_dim: int = 1400,
+        max_dim: int = 1024,
         quality: int = 85,
         hide_self: bool = False,
         focus_window: bool = False,
     ) -> Dict[str, Any]:
         """
         Chụp màn hình hoặc chụp trực tiếp cửa sổ nền qua PrintWindow (không ẩn, không chuyển cửa sổ)
-        kèm danh sách toàn bộ ứng dụng đang mở.
+        kèm danh sách toàn bộ ứng dụng phân loại rõ: Đang hiển thị / Thu nhỏ / Chạy ngầm.
         """
         from PIL import Image, ImageGrab
 
         self._ensure_windows_dpi_aware()
         open_windows = self.get_open_windows()
-        visible_windows = [w for w in open_windows if not w.get("minimized")]
+        visible_windows = [
+            w for w in open_windows
+            if w.get("state", "minimized" if w.get("minimized") else "visible") == "visible"
+        ]
         non_terminal = [
             w for w in visible_windows
             if w.get("app_name", "").lower() not in TERMINAL_LAUNCHER_PROCESSES
@@ -403,10 +434,12 @@ class VisionService:
                 "app": w.get("app_name", "").replace(".exe", "") or "App",
                 "title": w.get("title", ""),
                 "minimized": bool(w.get("minimized", False)),
+                "state": w.get("state", "minimized" if w.get("minimized") else "visible"),
             }
             for w in open_windows[:15]
         ]
-        win_label = self.format_window_label(bg_win, total_count=len(open_windows))
+        active_or_minimized_count = sum(1 for w in summary_windows if w["state"] != "background")
+        win_label = self.format_window_label(bg_win, total_count=active_or_minimized_count or len(open_windows))
         logger.info(f"[VisionService] Captured '{win_label}' ({width}x{height}, open={len(open_windows)})")
         return {
             "image_b64": b64_str,

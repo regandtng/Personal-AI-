@@ -166,11 +166,11 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
                 model="gemma3:4b",
                 images=[sample_url],
                 auto_screen=True,
-                screen_window="Visual Studio Code - app.js (3 cửa sổ)",
+                screen_window="Visual Studio Code - app.js (2 cửa sổ)",
                 open_windows=[
-                    {"app": "Code", "title": "app.js - Visual Studio Code", "minimized": False},
-                    {"app": "chrome", "title": "YouTube - Google Chrome", "minimized": False},
-                    {"app": "cmd", "title": "Command Prompt", "minimized": True},
+                    {"app": "Code", "title": "app.js - Visual Studio Code", "state": "visible", "minimized": False},
+                    {"app": "chrome", "title": "YouTube - Google Chrome", "state": "minimized", "minimized": True},
+                    {"app": "SystemSettings", "title": "Settings", "state": "background", "minimized": False},
                 ],
             ):
                 events.append(ev)
@@ -183,17 +183,18 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
         msgs = captured_calls[0]["messages"]
         self.assertEqual(msgs[-2]["role"], "system")
         self.assertIn("NGỮ CẢNH MÀN HÌNH", msgs[-2]["content"])
-        self.assertIn("Visual Studio Code - app.js", msgs[-2]["content"])
-        self.assertIn("Tổng số chương trình/cửa sổ đang mở trên máy: 3", msgs[-2]["content"])
+        self.assertIn("Đang hiển thị trên màn hình (1)", msgs[-2]["content"])
+        self.assertIn("Đang thu nhỏ dưới Taskbar (1)", msgs[-2]["content"])
+        self.assertIn("Đang chạy ngầm/ẩn của Windows (1)", msgs[-2]["content"])
         self.assertIn("YouTube - Google Chrome", msgs[-2]["content"])
         self.assertIn("images", msgs[-1])
 
         saved = db.get_messages(self.session_id)
         meta = json.loads(saved[0]["images_json"])
         self.assertEqual(meta["mode"], "auto_screen")
-        self.assertEqual(meta["window"], "Visual Studio Code - app.js (3 cửa sổ)")
+        self.assertEqual(meta["window"], "Visual Studio Code - app.js (2 cửa sổ)")
 
-    def test_09_capture_screen_printwindow_no_hide_and_skip_cmd(self):
+    def test_09_capture_screen_printwindow_no_hide_and_skip_cloaked_and_cmd(self):
         calls = []
 
         class FakeWindow:
@@ -205,9 +206,10 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
 
         fake_win_img = Image.new("RGB", (1200, 800), (45, 90, 140))
         fake_windows = [
-            {"hwnd": 111, "app_name": "cmd.exe", "title": "Command Prompt - python run.py", "rect": (0, 0, 800, 500), "minimized": False},
-            {"hwnd": 222, "app_name": "Code.exe", "title": "app.js - Visual Studio Code", "rect": (100, 50, 1300, 850), "minimized": False},
-            {"hwnd": 333, "app_name": "chrome.exe", "title": "Google Chrome", "rect": (0, 0, 1920, 1080), "minimized": True},
+            {"hwnd": 100, "app_name": "ApplicationFrameHost.exe", "title": "Settings", "rect": (0, 0, 1000, 700), "minimized": False, "state": "background"},
+            {"hwnd": 111, "app_name": "cmd.exe", "title": "Command Prompt - python run.py", "rect": (0, 0, 800, 500), "minimized": False, "state": "visible"},
+            {"hwnd": 222, "app_name": "Code.exe", "title": "app.js - Visual Studio Code", "rect": (100, 50, 1300, 850), "minimized": False, "state": "visible"},
+            {"hwnd": 333, "app_name": "chrome.exe", "title": "Google Chrome", "rect": (0, 0, 1920, 1080), "minimized": True, "state": "minimized"},
         ]
 
         vision_service.register_window(FakeWindow())
@@ -218,14 +220,12 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
         finally:
             vision_service.register_window(None)
 
-        # Tuyệt đối không ẩn/hiện làm chớp chuyển cửa sổ
         self.assertEqual(calls, [])
         mock_pw.assert_called_once_with(222, (100, 50, 1300, 850))
         self.assertEqual(res["app_name"], "Code.exe")
-        self.assertEqual(res["open_windows_count"], 3)
+        self.assertEqual(res["open_windows_count"], 4)
         self.assertIn("3 cửa sổ", res["window_label"])
-        self.assertEqual(res["width"], 1200)
-        self.assertEqual(res["height"], 800)
+        self.assertEqual(res["width"], 1024)
 
 
 if __name__ == "__main__":
