@@ -146,6 +146,39 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
         self.assertEqual(len(saved_msgs), 2)
         self.assertTrue(len(json.loads(saved_msgs[0]["images_json"])) == 1)
 
+    def test_08_auto_screen_vision_context(self):
+        captured_calls = []
+
+        async def fake_alive():
+            return True
+
+        async def fake_stream(messages, model=None, **kwargs):
+            captured_calls.append({"messages": messages, "model": model})
+            yield {"message": {"content": "Màn hình đang mở trình soạn thảo code."}, "done": True, "prompt_eval_count": 12, "eval_count": 10}
+
+        sample_url = _make_sample_png_data_url(1280, 720)
+
+        async def run_chat():
+            events = []
+            async for ev in ai_engine.generate_response_stream(
+                session_id=self.session_id,
+                user_message="Trên màn hình đang mở gì?",
+                model="gemma3:4b",
+                images=[sample_url],
+                auto_screen=True,
+            ):
+                events.append(ev)
+            return events
+
+        with patch.object(ollama_client, "is_alive", new=fake_alive), \
+             patch.object(ollama_client, "chat_stream", new=fake_stream):
+            asyncio.run(run_chat())
+
+        msgs = captured_calls[0]["messages"]
+        self.assertEqual(msgs[-2]["role"], "system")
+        self.assertIn("NGỮ CẢNH MÀN HÌNH TỰ ĐỘNG", msgs[-2]["content"])
+        self.assertIn("images", msgs[-1])
+
 
 if __name__ == "__main__":
     unittest.main()

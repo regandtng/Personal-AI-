@@ -19,7 +19,8 @@ class AIEngine:
         session_id: str,
         user_message: str,
         model: str | None = None,
-        images: Optional[List[str]] = None
+        images: Optional[List[str]] = None,
+        auto_screen: bool = False
     ) -> AsyncGenerator[Dict[str, Any], None]:
         selected_model = model or self.default_model
         effective_message = (user_message or "").strip()
@@ -105,6 +106,16 @@ class AIEngine:
 
         # Đính kèm ảnh vào user message cuối cùng nếu có (chuẩn Ollama Vision API)
         if prepared_images and messages and messages[-1].get("role") == "user":
+            if auto_screen:
+                messages.insert(-1, {
+                    "role": "system",
+                    "content": (
+                        "[NGỮ CẢNH MÀN HÌNH TỰ ĐỘNG]: Ảnh đính kèm là màn hình máy tính hiện tại của người dùng. "
+                        "Nếu câu hỏi liên quan đến nội dung, ứng dụng, chữ hoặc lỗi đang hiển thị trên màn hình, "
+                        "hãy quan sát ảnh thật kỹ để trả lời trực tiếp; nếu chỉ là trò chuyện bình thường không "
+                        "liên quan đến màn hình thì trả lời tự nhiên."
+                    )
+                })
             messages[-1] = {**messages[-1], "images": prepared_images}
 
         # 6. Stream tokens from Ollama

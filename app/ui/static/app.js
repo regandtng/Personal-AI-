@@ -13,6 +13,7 @@ const ollamaStatusText = document.getElementById("ollama-status-text");
 const resourceText = document.getElementById("resource-text");
 const modelSelect = document.getElementById("model-select");
 const btnUnload = document.getElementById("btn-unload");
+const btnAutoVision = document.getElementById("btn-auto-vision");
 const btnAutoTts = document.getElementById("btn-auto-tts");
 const btnMic = document.getElementById("btn-mic");
 const inputContainer = document.getElementById("input-container");
@@ -26,6 +27,7 @@ const welcomeCard = document.getElementById("welcome-card");
 
 // Vision state (mỗi phần tử: { dataUrl })
 let pendingImages = [];
+let autoVisionEnabled = false;
 
 // Voice state
 let autoTtsEnabled = false;
@@ -449,7 +451,7 @@ function scrollToBottom() {
 chatForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const message = chatInput.value.trim();
-    const sentImages = pendingImages.map(item => item.dataUrl);
+    let sentImages = pendingImages.map(item => item.dataUrl);
     if ((!message && sentImages.length === 0) || isGenerating) return;
 
     if (!currentSessionId) {
@@ -458,6 +460,25 @@ chatForm.addEventListener("submit", async (e) => {
 
     if (autoTtsEnabled) {
         unlockAudioElement();
+    }
+
+    isGenerating = true;
+    updateSendButtonState();
+
+    let isAutoScreen = false;
+    if (autoVisionEnabled && sentImages.length === 0) {
+        try {
+            const capRes = await fetch("/api/vision/capture", { method: "POST" });
+            if (capRes.ok) {
+                const capData = await capRes.json();
+                if (capData && capData.data_url) {
+                    sentImages = [capData.data_url];
+                    isAutoScreen = true;
+                }
+            }
+        } catch (capErr) {
+            console.warn("Auto screen capture failed:", capErr);
+        }
     }
 
     // Append User Message (kèm ảnh nếu có)
@@ -469,8 +490,6 @@ chatForm.addEventListener("submit", async (e) => {
     
     // Create empty Assistant bubble for streaming
     const assistantBubble = appendMessageBubble("assistant", "");
-    isGenerating = true;
-    updateSendButtonState();
 
     try {
         const response = await fetch("/api/chat", {
@@ -480,7 +499,8 @@ chatForm.addEventListener("submit", async (e) => {
                 session_id: currentSessionId,
                 message: message,
                 model: modelSelect.value,
-                images: sentImages
+                images: sentImages,
+                auto_screen: isAutoScreen
             })
         });
 
@@ -800,6 +820,14 @@ function encodeWav16k(chunks, inputSampleRate) {
 // Vision Controls (Image Attach, Paste, Drop, Screen Capture)
 // =========================================
 function setupVisionControls() {
+    if (btnAutoVision) {
+        btnAutoVision.addEventListener("click", () => {
+            autoVisionEnabled = !autoVisionEnabled;
+            btnAutoVision.classList.toggle("active", autoVisionEnabled);
+            btnAutoVision.textContent = autoVisionEnabled ? "👁️ Nhìn màn hình: Bật" : "👁️ Nhìn màn hình: Tắt";
+        });
+    }
+
     if (btnAttachImage && imageFileInput) {
         btnAttachImage.addEventListener("click", () => imageFileInput.click());
         imageFileInput.addEventListener("change", async (e) => {

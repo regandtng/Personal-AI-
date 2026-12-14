@@ -17,6 +17,7 @@ class ChatRequest(BaseModel):
     message: str = ""
     model: Optional[str] = None
     images: Optional[List[str]] = None
+    auto_screen: bool = False
 
 class NewSessionRequest(BaseModel):
     title: Optional[str] = None
@@ -106,7 +107,8 @@ async def chat_endpoint(req: ChatRequest):
             session_id=req.session_id,
             message=req.message,
             model=req.model,
-            images=req.images
+            images=req.images,
+            auto_screen=req.auto_screen
         ):
             # Server-Sent Event format: data: {json}\n\n
             yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
