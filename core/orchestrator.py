@@ -37,16 +37,19 @@ class Orchestrator:
         self,
         session_id: str,
         message: str,
-        model: str | None = None
+        model: str | None = None,
+        images: List[str] | None = None
     ) -> AsyncGenerator[Dict[str, Any], None]:
         # Ensure session exists
         session = db.get_session(session_id)
         if not session:
-            # Generate short title from first prompt (max 30 chars)
-            short_title = message.strip()[:30] + ("..." if len(message.strip()) > 30 else "")
+            clean_msg = (message or "").strip()
+            short_title = clean_msg[:30] + ("..." if len(clean_msg) > 30 else "")
+            if not short_title and images:
+                short_title = "Phân tích hình ảnh"
             db.create_session(session_id, short_title or "Cuộc trò chuyện mới")
 
-        async for chunk in ai_engine.generate_response_stream(session_id, message, model):
+        async for chunk in ai_engine.generate_response_stream(session_id, message, model, images=images):
             yield chunk
 
 orchestrator = Orchestrator()

@@ -15,7 +15,17 @@ const modelSelect = document.getElementById("model-select");
 const btnUnload = document.getElementById("btn-unload");
 const btnAutoTts = document.getElementById("btn-auto-tts");
 const btnMic = document.getElementById("btn-mic");
+const inputContainer = document.getElementById("input-container");
+const imagePreviewStrip = document.getElementById("image-preview-strip");
+const imageFileInput = document.getElementById("image-file-input");
+const btnAttachImage = document.getElementById("btn-attach-image");
+const btnCaptureScreen = document.getElementById("btn-capture-screen");
+const imageLightbox = document.getElementById("image-lightbox");
+const lightboxImg = document.getElementById("lightbox-img");
 const welcomeCard = document.getElementById("welcome-card");
+
+// Vision state (mỗi phần tử: { dataUrl })
+let pendingImages = [];
 
 // Voice state
 let autoTtsEnabled = false;
@@ -54,6 +64,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     setupInputAutoResize();
     setupSidebarTabs();
     setupVoiceControls();
+    setupVisionControls();
     await checkSystemStatus();
     await loadModels();
     await loadSessions();
@@ -143,18 +154,23 @@ async function loadMemories() {
     }
 }
 
+function updateSendButtonState() {
+    const hasContent = chatInput.value.trim().length > 0 || pendingImages.length > 0;
+    btnSend.disabled = !hasContent || isGenerating;
+}
+
 // Auto-expand textarea & toggle send button
 function setupInputAutoResize() {
     chatInput.addEventListener("input", () => {
         chatInput.style.height = "auto";
         chatInput.style.height = Math.min(chatInput.scrollHeight, 160) + "px";
-        btnSend.disabled = !chatInput.value.trim() || isGenerating;
+        updateSendButtonState();
     });
 
     chatInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
-            if (!isGenerating && chatInput.value.trim()) {
+            if (!isGenerating && (chatInput.value.trim() || pendingImages.length > 0)) {
                 chatForm.requestSubmit();
             }
         }
@@ -209,6 +225,9 @@ async function loadModels() {
                 opt.textContent = m.name;
                 modelSelect.appendChild(opt);
             });
+            if (data.default_model && data.models.some(m => m.name === data.default_model)) {
+                modelSelect.value = data.default_model;
+            }
         }
     } catch (err) {
         console.warn("Could not load models list", err);
@@ -335,9 +354,16 @@ async function selectSession(sessionId) {
 
         if (data.messages && data.messages.length > 0) {
             data.messages.forEach(msg => {
+                let parsedImages = [];
+                if (msg.images_json) {
+                    try {
+                        parsedImages = JSON.parse(msg.images_json) || [];
+                    } catch (_) {}
+                }
                 appendMessageBubble(msg.role, msg.content, {
                     model: msg.model,
-                    duration_ms: msg.duration_ms
+                    duration_ms: msg.duration_ms,
+                    images: parsedImages
                 });
             });
         } else {
@@ -375,7 +401,26 @@ function appendMessageBubble(role, content, meta = null) {
 
     const bubble = document.createElement("div");
     bubble.className = "message-bubble";
-    bubble.textContent = content;
+
+    if (meta && Array.isArray(meta.images) && meta.images.length > 0) {
+        const imgGrid = document.createElement("div");
+        imgGrid.className = "message-images";
+        meta.images.forEach(src => {
+            const img = document.createElement("img");
+            img.className = "message-image-thumb";
+            img.src = src;
+            img.alt = "Ảnh đính kèm";
+            img.addEventListener("click", () => openLightbox(src));
+            imgGrid.appendChild(img);
+        });
+        bubble.appendChild(imgGrid);
+    }
+
+    if (content) {
+        const textNode = document.createElement("div");
+        textNode.textContent = content;
+        bubble.appendChild(textNode);
+    }
 
     if (meta && role === "assistant" && (meta.duration_ms || meta.model)) {
         const metaDiv = document.createElement("div");
@@ -404,7 +449,8 @@ function scrollToBottom() {
 chatForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const message = chatInput.value.trim();
-    if (!message || isGenerating) return;
+    const sentImages = pendingImages.map(item => item.dataUrl);
+    if ((!message && sentImages.length === 0) || isGenerating) return;
 
     if (!currentSessionId) {
         await createNewSession();
@@ -414,15 +460,17 @@ chatForm.addEventListener("submit", async (e) => {
         unlockAudioElement();
     }
 
-    // Append User Message
-    appendMessageBubble("user", message);
+    // Append User Message (kèm ảnh nếu có)
+    appendMessageBubble("user", message, sentImages.length > 0 ? { images: sentImages } : null);
     chatInput.value = "";
     chatInput.style.height = "auto";
+    pendingImages = [];
+    renderImagePreviews();
     
     // Create empty Assistant bubble for streaming
     const assistantBubble = appendMessageBubble("assistant", "");
     isGenerating = true;
-    btnSend.disabled = true;
+    updateSendButtonState();
 
     try {
         const response = await fetch("/api/chat", {
@@ -431,7 +479,8 @@ chatForm.addEventListener("submit", async (e) => {
             body: JSON.stringify({
                 session_id: currentSessionId,
                 message: message,
-                model: modelSelect.value
+                model: modelSelect.value,
+                images: sentImages
             })
         });
 
@@ -517,7 +566,7 @@ chatForm.addEventListener("submit", async (e) => {
         assistantBubble.style.color = "var(--danger)";
     } finally {
         isGenerating = false;
-        btnSend.disabled = !chatInput.value.trim();
+        updateSendButtonState();
         chatInput.focus();
     }
 });
@@ -744,4 +793,157 @@ function encodeWav16k(chunks, inputSampleRate) {
         view.setInt16(idx, s < 0 ? s * 0x8000 : s * 0x7fff, true);
     }
     return new Blob([view], { type: "audio/wav" });
+}
+
+
+// =========================================
+// Vision Controls (Image Attach, Paste, Drop, Screen Capture)
+// =========================================
+function setupVisionControls() {
+    if (btnAttachImage && imageFileInput) {
+        btnAttachImage.addEventListener("click", () => imageFileInput.click());
+        imageFileInput.addEventListener("change", async (e) => {
+            const files = Array.from(e.target.files || []);
+            for (const file of files) {
+                await addPendingImageFile(file);
+            }
+            imageFileInput.value = "";
+        });
+    }
+
+    if (btnCaptureScreen) {
+        btnCaptureScreen.addEventListener("click", async () => {
+            if (pendingImages.length >= 4) {
+                alert("Mỗi lượt chỉ đính kèm tối đa 4 ảnh.");
+                return;
+            }
+            btnCaptureScreen.disabled = true;
+            try {
+                const res = await fetch("/api/vision/capture", { method: "POST" });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || "Không thể chụp màn hình");
+                pendingImages.push({ dataUrl: data.data_url });
+                renderImagePreviews();
+                updateSendButtonState();
+                chatInput.focus();
+            } catch (err) {
+                alert("Lỗi chụp màn hình: " + err.message);
+            } finally {
+                btnCaptureScreen.disabled = false;
+            }
+        });
+    }
+
+    // Dán ảnh trực tiếp bằng Ctrl+V (ví dụ sau khi dùng Win+Shift+S)
+    document.addEventListener("paste", async (e) => {
+        const items = e.clipboardData ? Array.from(e.clipboardData.items) : [];
+        const imageItems = items.filter(it => it.type && it.type.startsWith("image/"));
+        if (imageItems.length === 0) return;
+        e.preventDefault();
+        for (const item of imageItems) {
+            const file = item.getAsFile();
+            if (file) await addPendingImageFile(file);
+        }
+    });
+
+    // Kéo thả ảnh vào khung nhập liệu
+    if (inputContainer) {
+        inputContainer.addEventListener("dragover", (e) => {
+            e.preventDefault();
+            inputContainer.classList.add("drag-over");
+        });
+        inputContainer.addEventListener("dragleave", () => {
+            inputContainer.classList.remove("drag-over");
+        });
+        inputContainer.addEventListener("drop", async (e) => {
+            e.preventDefault();
+            inputContainer.classList.remove("drag-over");
+            const files = Array.from(e.dataTransfer ? e.dataTransfer.files : [])
+                .filter(f => f.type && f.type.startsWith("image/"));
+            for (const file of files) {
+                await addPendingImageFile(file);
+            }
+        });
+    }
+
+    if (imageLightbox) {
+        imageLightbox.addEventListener("click", closeLightbox);
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && !imageLightbox.classList.contains("hidden")) {
+                closeLightbox();
+            }
+        });
+    }
+}
+
+function addPendingImageFile(file) {
+    return new Promise((resolve) => {
+        if (!file || !file.type.startsWith("image/")) {
+            resolve();
+            return;
+        }
+        if (pendingImages.length >= 4) {
+            alert("Mỗi lượt chỉ đính kèm tối đa 4 ảnh.");
+            resolve();
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+            if (typeof reader.result === "string") {
+                pendingImages.push({ dataUrl: reader.result });
+                renderImagePreviews();
+                updateSendButtonState();
+            }
+            resolve();
+        };
+        reader.onerror = () => resolve();
+        reader.readAsDataURL(file);
+    });
+}
+
+function renderImagePreviews() {
+    if (!imagePreviewStrip) return;
+    imagePreviewStrip.innerHTML = "";
+    if (pendingImages.length === 0) {
+        imagePreviewStrip.classList.add("hidden");
+        return;
+    }
+    imagePreviewStrip.classList.remove("hidden");
+    pendingImages.forEach((item, idx) => {
+        const wrap = document.createElement("div");
+        wrap.className = "preview-thumb-wrap";
+
+        const img = document.createElement("img");
+        img.className = "preview-thumb";
+        img.src = item.dataUrl;
+        img.alt = `Ảnh ${idx + 1}`;
+        img.addEventListener("click", () => openLightbox(item.dataUrl));
+
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "preview-remove-btn";
+        rmBtn.textContent = "✕";
+        rmBtn.title = "Gỡ ảnh này";
+        rmBtn.addEventListener("click", () => {
+            pendingImages.splice(idx, 1);
+            renderImagePreviews();
+            updateSendButtonState();
+        });
+
+        wrap.appendChild(img);
+        wrap.appendChild(rmBtn);
+        imagePreviewStrip.appendChild(wrap);
+    });
+}
+
+function openLightbox(src) {
+    if (!imageLightbox || !lightboxImg) return;
+    lightboxImg.src = src;
+    imageLightbox.classList.remove("hidden");
+}
+
+function closeLightbox() {
+    if (!imageLightbox || !lightboxImg) return;
+    imageLightbox.classList.add("hidden");
+    lightboxImg.src = "";
 }

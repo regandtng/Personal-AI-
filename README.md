@@ -16,6 +16,9 @@ Personal AI là trợ lý trí tuệ nhân tạo cá nhân chạy trực tiếp 
 - **Giai đoạn 3 (Voice 100% Offline):**
   - **STT (Nghe tiếng Việt):** `pywhispercpp` + model Whisper Small (`ggml-small-q5_1.bin`), lọc khoảng lặng chống bịa chữ và giữ buffer chống cụt âm cuối.
   - **TTS (Đọc tiếng Việt):** Piper TTS (`piper.exe`) + giọng tiếng Việt (`vi_VN-25hours_single-low.onnx`), hỗ trợ nút nghe từng câu và chế độ Tự đọc.
+- **Giai đoạn 4 (Vision 100% Offline):**
+  - Đính kèm ảnh từ máy, chụp ảnh màn hình trực tiếp, dán ảnh bằng `Ctrl+V` hoặc kéo thả vào khung chat.
+  - Tự động nén/resize ảnh tối ưu RAM/CPU qua `Pillow`, phân tích hình ảnh cục bộ bằng `gemma3:4b`, lưu thumbnail lịch sử trong SQLite và xem ảnh phóng to.
 
 ---
 
@@ -25,7 +28,7 @@ Personal AI là trợ lý trí tuệ nhân tạo cá nhân chạy trực tiếp 
 PersonalAI/
 ├── app/
 │   ├── main.py                  # FastAPI server (127.0.0.1:8000)
-│   ├── api/routes.py            # API: /chat, /models, /sessions, /memories, /voice/*
+│   ├── api/routes.py            # API: /chat, /models, /sessions, /memories, /voice/*, /vision/*
 │   └── ui/static/               # Giao diện WebUI 100% offline (HTML, CSS, JS thuần)
 ├── core/
 │   ├── orchestrator.py          # Điều phối phiên chat
@@ -46,6 +49,7 @@ PersonalAI/
 │   └── tool_router.py           # Calculator cộng dồn an toàn
 ├── services/
 │   ├── voice_service.py         # STT (Whisper) & TTS (Piper) 100% offline
+│   ├── vision_service.py        # Xử lý ảnh & chụp màn hình 100% offline
 │   ├── resource_manager.py      # Giám sát RAM & CPU (psutil)
 │   └── logger.py                # Ghi log nội bộ vào logs/
 ├── config/
@@ -55,7 +59,8 @@ PersonalAI/
 │   ├── test_memory.py
 │   ├── test_context_management.py
 │   ├── test_exit_gate.py
-│   └── test_voice.py
+│   ├── test_voice.py
+│   └── test_vision.py
 ├── bin/                         # (Local, gitignored) Binary Piper Windows
 ├── models/                      # (Local, gitignored) Model Whisper & Piper
 ├── requirements.txt
@@ -98,4 +103,5 @@ python tests/test_memory.py
 python tests/test_context_management.py
 python tests/test_exit_gate.py
 python tests/test_voice.py
+python tests/test_vision.py
 ```

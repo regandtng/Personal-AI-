@@ -59,7 +59,7 @@ class OllamaClient:
 
     async def chat_stream(
         self,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         model: str = settings.default_model,
         keep_alive: str = settings.ollama_keep_alive
     ) -> AsyncGenerator[Dict[str, Any], None]:

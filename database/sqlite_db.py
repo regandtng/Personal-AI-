@@ -72,6 +72,12 @@ class Database:
             )
             """)
 
+            # Migration nhẹ: bổ sung cột images_json cho bảng messages nếu DB cũ chưa có
+            cursor.execute("PRAGMA table_info(messages)")
+            cols = {row["name"] for row in cursor.fetchall()}
+            if "images_json" not in cols:
+                cursor.execute("ALTER TABLE messages ADD COLUMN images_json TEXT DEFAULT ''")
+
             conn.commit()
             logger.info(f"Database initialized at {self.db_path}")
 
@@ -123,14 +129,15 @@ class Database:
         model: Optional[str] = None,
         tokens_in: int = 0,
         tokens_out: int = 0,
-        duration_ms: int = 0
+        duration_ms: int = 0,
+        images_json: str = ""
     ) -> int:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-            INSERT INTO messages (session_id, role, content, model, tokens_in, tokens_out, duration_ms)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (session_id, role, content, model, tokens_in, tokens_out, duration_ms))
+            INSERT INTO messages (session_id, role, content, model, tokens_in, tokens_out, duration_ms, images_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (session_id, role, content, model, tokens_in, tokens_out, duration_ms, images_json))
             
             # Update session timestamp
             cursor.execute(
@@ -145,7 +152,8 @@ class Database:
             cursor = conn.cursor()
             cursor.execute("""
             SELECT * FROM (
-                SELECT id, role, content, model, tokens_in, tokens_out, duration_ms, created_at
+                SELECT id, role, content, model, tokens_in, tokens_out, duration_ms, created_at,
+                       COALESCE(images_json, '') AS images_json
                 FROM messages
                 WHERE session_id = ?
                 ORDER BY id DESC

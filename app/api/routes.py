@@ -2,19 +2,21 @@ import json
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse, Response
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, List
 
 from core.orchestrator import orchestrator
 from core.ollama_client import ollama_client
 from services.resource_manager import resource_manager
 from services.voice_service import voice_service
+from services.vision_service import vision_service
 
 router = APIRouter(prefix="/api")
 
 class ChatRequest(BaseModel):
     session_id: str
-    message: str
+    message: str = ""
     model: Optional[str] = None
+    images: Optional[List[str]] = None
 
 class NewSessionRequest(BaseModel):
     title: Optional[str] = None
@@ -47,8 +49,9 @@ async def get_status():
 
 @router.get("/models")
 async def get_models():
+    from core.config import settings
     models = await orchestrator.get_available_models()
-    return {"models": models}
+    return {"models": models, "default_model": settings.default_model}
 
 @router.post("/models/unload")
 async def unload_model(req: UnloadModelRequest):
@@ -95,14 +98,15 @@ def delete_memory(memory_id: int):
 
 @router.post("/chat")
 async def chat_endpoint(req: ChatRequest):
-    if not req.message.strip():
-        raise HTTPException(status_code=400, detail="Tin nhắn không được để trống")
+    if not req.message.strip() and not req.images:
+        raise HTTPException(status_code=400, detail="Tin nhắn hoặc hình ảnh không được để trống")
 
     async def event_generator():
         async for chunk in orchestrator.handle_user_chat(
             session_id=req.session_id,
             message=req.message,
-            model=req.model
+            model=req.model,
+            images=req.images
         ):
             # Server-Sent Event format: data: {json}\n\n
             yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
@@ -135,6 +139,18 @@ async def speech_to_text(request: Request):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+# --- Vision API Endpoints (100% Offline Image & Screen Understanding) ---
+@router.get("/vision/status")
+def get_vision_status():
+    return vision_service.get_status()
+
+@router.post("/vision/capture")
+def capture_screen():
+    try:
+        return vision_service.capture_screen()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Không thể chụp màn hình: {str(e)}")
+
 @router.post("/voice/tts")
 def text_to_speech(req: TTSRequest):
     if not req.text.strip():
@@ -146,3 +162,15 @@ def text_to_speech(req: TTSRequest):
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+# --- Vision API Endpoints (100% Offline Image & Screen Understanding) ---
+@router.get("/vision/status")
+def get_vision_status():
+    return vision_service.get_status()
+
+@router.post("/vision/capture")
+def capture_screen():
+    try:
+        return vision_service.capture_screen()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Không thể chụp màn hình: {str(e)}")

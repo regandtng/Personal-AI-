@@ -1,11 +1,13 @@
+import json
 import time
-from typing import AsyncGenerator, Dict, Any, List
+from typing import AsyncGenerator, Dict, Any, List, Optional
 from core.ollama_client import ollama_client
 from core.config import settings
 from database.sqlite_db import db
 from memory.memory_manager import memory_manager
 from memory.context_manager import context_manager
 from services.resource_manager import resource_manager
+from services.vision_service import vision_service
 from services.logger import logger
 
 class AIEngine:
@@ -16,9 +18,29 @@ class AIEngine:
         self,
         session_id: str,
         user_message: str,
-        model: str | None = None
+        model: str | None = None,
+        images: Optional[List[str]] = None
     ) -> AsyncGenerator[Dict[str, Any], None]:
         selected_model = model or self.default_model
+        effective_message = (user_message or "").strip()
+
+        prepared_images = vision_service.prepare_images(images)
+        if prepared_images and not effective_message:
+            effective_message = "Hãy mô tả và phân tích chi tiết nội dung trong hình ảnh này bằng tiếng Việt."
+
+        if prepared_images and not vision_service.is_vision_model(selected_model):
+            if vision_service.is_vision_model(self.default_model):
+                yield {
+                    "type": "warning",
+                    "content": f"[Vision] Mô hình '{selected_model}' không hỗ trợ đọc ảnh, tự động chuyển sang '{self.default_model}' cho lượt này."
+                }
+                selected_model = self.default_model
+            else:
+                yield {
+                    "type": "error",
+                    "content": f"Mô hình '{selected_model}' không hỗ trợ Vision. Vui lòng chọn model có Vision (ví dụ: gemma3:4b)."
+                }
+                return
 
         # 1. Resource check
         metrics = resource_manager.get_metrics()
@@ -40,41 +62,50 @@ class AIEngine:
             yield {"type": "error", "content": err_msg}
             return
 
-        # 3. Lưu tin nhắn người dùng vào DB (làm nền cho lịch sử các lượt sau)
-        db.add_message(session_id=session_id, role="user", content=user_message, model=selected_model)
+        # 3. Lưu tin nhắn người dùng vào DB (kèm thumbnail ảnh nếu có)
+        thumbnails = [vision_service.make_thumbnail_data_url(b64) for b64 in prepared_images] if prepared_images else []
+        images_json = json.dumps(thumbnails) if thumbnails else ""
+        db.add_message(
+            session_id=session_id,
+            role="user",
+            content=effective_message,
+            model=selected_model,
+            images_json=images_json
+        )
 
         # 4. Extract and save new long-term memory from this message (if any)
-        extracted_mem = memory_manager.extract_from_user_message(user_message)
+        extracted_mem = memory_manager.extract_from_user_message(effective_message)
         if extracted_mem:
             yield {
                 "type": "memory_saved",
                 "content": f"Đã lưu vào bộ nhớ: {extracted_mem['content']}"
             }
 
-        # 5. Build full context via Context Manager (retrieval + selection +
-        #    summarization + entity resolution + tool routing + prompt building)
+        # 5. Build full context via Context Manager
         context = context_manager.build_context(
             session_id=session_id,
-            user_message=user_message,
+            user_message=effective_message,
             history_limit=50,
             memory_limit=int(settings.context_max_memory_items),
         )
 
-        messages = context["messages"]
-        resolved_message = context["resolved_message"]
+        messages: List[Dict[str, Any]] = context["messages"]
         tool_result = context.get("tool_result")
 
-        # 5. Nếu Tool Router có kết quả (ví dụ calculator), inject vào prompt
-        #    dưới dạng tin nhắn assistant hệ thống trước câu hỏi người dùng.
+        # Nếu Tool Router có kết quả (ví dụ calculator), inject vào prompt
         if tool_result and tool_result.get("tool") == "calculator":
             calc_note = (
-                f"[KẾ QUẢ CÔNG CỤ CALCULATOR]\n"
+                f"[KẾT QUẢ CÔNG CỤ CALCULATOR]\n"
                 f"Biểu thức: {tool_result['input']}\n"
                 f"Kết quả: {tool_result['output']}\n"
                 f"Ghi chú: {tool_result.get('note', '')}\n"
                 "-> Hãy sử dụng kết quả trên để trả lời người dùng."
             )
             messages.insert(-1, {"role": "system", "content": calc_note})
+
+        # Đính kèm ảnh vào user message cuối cùng nếu có (chuẩn Ollama Vision API)
+        if prepared_images and messages and messages[-1].get("role") == "user":
+            messages[-1] = {**messages[-1], "images": prepared_images}
 
         # 6. Stream tokens from Ollama
         start_time = time.time()

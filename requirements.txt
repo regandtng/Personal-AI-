@@ -9,3 +9,6 @@ pywebview>=5.0.0
 # Phase 3 - Offline Voice (STT via pywhispercpp)
 numpy>=2.0.0
 pywhispercpp>=1.5.0
+
+# Phase 4 - Offline Vision (Image & Screen Capture)
+pillow>=12.0.0
