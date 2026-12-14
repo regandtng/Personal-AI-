@@ -166,6 +166,7 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
                 model="gemma3:4b",
                 images=[sample_url],
                 auto_screen=True,
+                screen_window="Visual Studio Code - app.js",
             ):
                 events.append(ev)
             return events
@@ -177,7 +178,39 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
         msgs = captured_calls[0]["messages"]
         self.assertEqual(msgs[-2]["role"], "system")
         self.assertIn("NGỮ CẢNH MÀN HÌNH TỰ ĐỘNG", msgs[-2]["content"])
+        self.assertIn("Visual Studio Code - app.js", msgs[-2]["content"])
         self.assertIn("images", msgs[-1])
+
+        saved = db.get_messages(self.session_id)
+        meta = json.loads(saved[0]["images_json"])
+        self.assertEqual(meta["mode"], "auto_screen")
+        self.assertEqual(meta["window"], "Visual Studio Code - app.js")
+
+    def test_09_capture_screen_hide_self_and_focus_window(self):
+        calls = []
+
+        class FakeWindow:
+            def hide(self):
+                calls.append("hide")
+
+            def show(self):
+                calls.append("show")
+
+        fake_screen = Image.new("RGB", (1920, 1080), (20, 30, 40))
+        fake_bg = {"app_name": "Code.exe", "title": "app.js - Visual Studio Code", "rect": (100, 50, 1100, 850)}
+
+        vision_service.register_window(FakeWindow())
+        try:
+            with patch.object(vision_service, "get_active_background_window", return_value=fake_bg), \
+                 patch("PIL.ImageGrab.grab", return_value=fake_screen):
+                res = vision_service.capture_screen(hide_self=True, focus_window=True)
+        finally:
+            vision_service.register_window(None)
+
+        self.assertEqual(calls, ["hide", "show"])
+        self.assertEqual(res["window_label"], "app.js - Visual Studio Code")
+        self.assertEqual(res["width"], 1000)
+        self.assertEqual(res["height"], 800)
 
 
 if __name__ == "__main__":
