@@ -20,7 +20,8 @@ class AIEngine:
         user_message: str,
         model: str | None = None,
         images: Optional[List[str]] = None,
-        auto_screen: bool = False
+        auto_screen: bool = False,
+        screen_window: Optional[str] = None
     ) -> AsyncGenerator[Dict[str, Any], None]:
         selected_model = model or self.default_model
         effective_message = (user_message or "").strip()
@@ -63,9 +64,18 @@ class AIEngine:
             yield {"type": "error", "content": err_msg}
             return
 
-        # 3. Lưu tin nhắn người dùng vào DB (kèm thumbnail ảnh nếu có)
+        # 3. Lưu tin nhắn người dùng vào DB (kèm thumbnail hoặc metadata quan sát màn hình)
         thumbnails = [vision_service.make_thumbnail_data_url(b64) for b64 in prepared_images] if prepared_images else []
-        images_json = json.dumps(thumbnails) if thumbnails else ""
+        if thumbnails and auto_screen:
+            images_json = json.dumps({
+                "mode": "auto_screen",
+                "window": screen_window or "Màn hình Desktop",
+                "images": thumbnails,
+            })
+        elif thumbnails:
+            images_json = json.dumps(thumbnails)
+        else:
+            images_json = ""
         db.add_message(
             session_id=session_id,
             role="user",
@@ -107,12 +117,13 @@ class AIEngine:
         # Đính kèm ảnh vào user message cuối cùng nếu có (chuẩn Ollama Vision API)
         if prepared_images and messages and messages[-1].get("role") == "user":
             if auto_screen:
+                win_hint = f" (cửa sổ đang mở: {screen_window})" if screen_window else ""
                 messages.insert(-1, {
                     "role": "system",
                     "content": (
-                        "[NGỮ CẢNH MÀN HÌNH TỰ ĐỘNG]: Ảnh đính kèm là màn hình máy tính hiện tại của người dùng. "
-                        "Nếu câu hỏi liên quan đến nội dung, ứng dụng, chữ hoặc lỗi đang hiển thị trên màn hình, "
-                        "hãy quan sát ảnh thật kỹ để trả lời trực tiếp; nếu chỉ là trò chuyện bình thường không "
+                        f"[NGỮ CẢNH MÀN HÌNH TỰ ĐỘNG]{win_hint}: Ảnh đính kèm là màn hình làm việc hiện tại của người dùng. "
+                        "Nếu câu hỏi liên quan đến nội dung, ứng dụng, chữ, giao diện hoặc lỗi đang hiển thị, "
+                        "hãy quan sát kỹ để trả lời trực tiếp; nếu chỉ là trò chuyện thông thường không "
                         "liên quan đến màn hình thì trả lời tự nhiên."
                     )
                 })

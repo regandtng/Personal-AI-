@@ -13,6 +13,7 @@ const ollamaStatusText = document.getElementById("ollama-status-text");
 const resourceText = document.getElementById("resource-text");
 const modelSelect = document.getElementById("model-select");
 const btnUnload = document.getElementById("btn-unload");
+const btnPinWindow = document.getElementById("btn-pin-window");
 const btnAutoVision = document.getElementById("btn-auto-vision");
 const btnAutoTts = document.getElementById("btn-auto-tts");
 const btnMic = document.getElementById("btn-mic");
@@ -357,15 +358,23 @@ async function selectSession(sessionId) {
         if (data.messages && data.messages.length > 0) {
             data.messages.forEach(msg => {
                 let parsedImages = [];
+                let screenWindow = null;
                 if (msg.images_json) {
                     try {
-                        parsedImages = JSON.parse(msg.images_json) || [];
+                        const parsed = JSON.parse(msg.images_json);
+                        if (Array.isArray(parsed)) {
+                            parsedImages = parsed;
+                        } else if (parsed && parsed.mode === "auto_screen") {
+                            screenWindow = parsed.window || "Màn hình Desktop";
+                            parsedImages = Array.isArray(parsed.images) ? parsed.images : [];
+                        }
                     } catch (_) {}
                 }
                 appendMessageBubble(msg.role, msg.content, {
                     model: msg.model,
                     duration_ms: msg.duration_ms,
-                    images: parsedImages
+                    images: parsedImages,
+                    screenWindow: screenWindow
                 });
             });
         } else {
@@ -404,7 +413,17 @@ function appendMessageBubble(role, content, meta = null) {
     const bubble = document.createElement("div");
     bubble.className = "message-bubble";
 
-    if (meta && Array.isArray(meta.images) && meta.images.length > 0) {
+    if (meta && meta.screenWindow) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "screen-watch-chip";
+        chip.textContent = `👁️ Đã quan sát: ${meta.screenWindow}`;
+        if (Array.isArray(meta.images) && meta.images.length > 0) {
+            chip.title = "Nhấn để xem ảnh màn hình AI đã quan sát";
+            chip.addEventListener("click", () => openLightbox(meta.images[0]));
+        }
+        row.appendChild(chip);
+    } else if (meta && Array.isArray(meta.images) && meta.images.length > 0) {
         const imgGrid = document.createElement("div");
         imgGrid.className = "message-images";
         meta.images.forEach(src => {
@@ -466,14 +485,20 @@ chatForm.addEventListener("submit", async (e) => {
     updateSendButtonState();
 
     let isAutoScreen = false;
+    let screenWindow = null;
     if (autoVisionEnabled && sentImages.length === 0) {
         try {
-            const capRes = await fetch("/api/vision/capture", { method: "POST" });
+            const capRes = await fetch("/api/vision/capture", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ auto_screen: true })
+            });
             if (capRes.ok) {
                 const capData = await capRes.json();
                 if (capData && capData.data_url) {
                     sentImages = [capData.data_url];
                     isAutoScreen = true;
+                    screenWindow = capData.window_label || "Màn hình Desktop";
                 }
             }
         } catch (capErr) {
@@ -481,8 +506,11 @@ chatForm.addEventListener("submit", async (e) => {
         }
     }
 
-    // Append User Message (kèm ảnh nếu có)
-    appendMessageBubble("user", message, sentImages.length > 0 ? { images: sentImages } : null);
+    // Append User Message (ẩn ảnh chụp tự động thành chip gọn nếu đang bật Auto Vision)
+    const userBubbleMeta = sentImages.length > 0
+        ? (isAutoScreen ? { images: sentImages, screenWindow } : { images: sentImages })
+        : null;
+    appendMessageBubble("user", message, userBubbleMeta);
     chatInput.value = "";
     chatInput.style.height = "auto";
     pendingImages = [];
@@ -500,7 +528,8 @@ chatForm.addEventListener("submit", async (e) => {
                 message: message,
                 model: modelSelect.value,
                 images: sentImages,
-                auto_screen: isAutoScreen
+                auto_screen: isAutoScreen,
+                screen_window: screenWindow
             })
         });
 
@@ -820,6 +849,29 @@ function encodeWav16k(chunks, inputSampleRate) {
 // Vision Controls (Image Attach, Paste, Drop, Screen Capture)
 // =========================================
 function setupVisionControls() {
+    if (btnPinWindow) {
+        const enablePinBtn = () => {
+            if (window.pywebview && window.pywebview.api) {
+                btnPinWindow.classList.remove("hidden");
+            }
+        };
+        enablePinBtn();
+        window.addEventListener("pywebviewready", enablePinBtn);
+
+        btnPinWindow.addEventListener("click", async () => {
+            if (!window.pywebview || !window.pywebview.api) return;
+            try {
+                const res = await window.pywebview.api.toggle_compact_pin();
+                const pinned = !!(res && res.pinned);
+                document.body.classList.toggle("compact-mode", pinned);
+                btnPinWindow.classList.toggle("active", pinned);
+                btnPinWindow.textContent = pinned ? "📌 Đang ghim" : "📌 Ghim";
+            } catch (err) {
+                console.warn("Toggle pin error:", err);
+            }
+        });
+    }
+
     if (btnAutoVision) {
         btnAutoVision.addEventListener("click", () => {
             autoVisionEnabled = !autoVisionEnabled;

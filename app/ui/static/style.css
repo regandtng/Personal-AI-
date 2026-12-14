@@ -907,3 +907,58 @@ body {
     box-shadow: 0 12px 40px rgba(0, 0, 0, 0.65);
     border: 1px solid rgba(255, 255, 255, 0.12);
 }
+
+/* =========================================
+   Screen Copilot: Compact Pin & Screen Chip
+   ========================================= */
+.hidden {
+    display: none !important;
+}
+
+.screen-watch-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: #93c5fd;
+    background: rgba(59, 130, 246, 0.12);
+    border: 1px solid rgba(59, 130, 246, 0.28);
+    padding: 3px 9px;
+    border-radius: 12px;
+    margin-bottom: 6px;
+    cursor: pointer;
+    transition: background 0.15s ease;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.screen-watch-chip:hover {
+    background: rgba(59, 130, 246, 0.22);
+}
+
+body.compact-mode .sidebar {
+    display: none;
+}
+
+body.compact-mode .top-bar {
+    padding: 8px 12px;
+    flex-wrap: wrap;
+    gap: 6px;
+    height: auto;
+}
+
+body.compact-mode #resource-status,
+body.compact-mode #btn-unload,
+body.compact-mode .shortcut-hint {
+    display: none;
+}
+
+body.compact-mode .chat-messages {
+    padding: 14px 12px;
+}
+
+body.compact-mode .chat-input-area {
+    padding: 8px 12px 12px 12px;
+}

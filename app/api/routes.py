@@ -18,6 +18,12 @@ class ChatRequest(BaseModel):
     model: Optional[str] = None
     images: Optional[List[str]] = None
     auto_screen: bool = False
+    screen_window: Optional[str] = None
+
+class CaptureScreenRequest(BaseModel):
+    auto_screen: bool = False
+    hide_self: bool = False
+    focus_window: bool = False
 
 class NewSessionRequest(BaseModel):
     title: Optional[str] = None
@@ -108,7 +114,8 @@ async def chat_endpoint(req: ChatRequest):
             message=req.message,
             model=req.model,
             images=req.images,
-            auto_screen=req.auto_screen
+            auto_screen=req.auto_screen,
+            screen_window=req.screen_window
         ):
             # Server-Sent Event format: data: {json}\n\n
             yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
@@ -147,8 +154,12 @@ def get_vision_status():
     return vision_service.get_status()
 
 @router.post("/vision/capture")
-def capture_screen():
+def capture_screen(req: Optional[CaptureScreenRequest] = None):
     try:
+        if req and req.auto_screen:
+            return vision_service.capture_screen(hide_self=True, focus_window=True)
+        if req:
+            return vision_service.capture_screen(hide_self=req.hide_self, focus_window=req.focus_window)
         return vision_service.capture_screen()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Không thể chụp màn hình: {str(e)}")
@@ -171,8 +182,12 @@ def get_vision_status():
     return vision_service.get_status()
 
 @router.post("/vision/capture")
-def capture_screen():
+def capture_screen(req: Optional[CaptureScreenRequest] = None):
     try:
+        if req and req.auto_screen:
+            return vision_service.capture_screen(hide_self=True, focus_window=True)
+        if req:
+            return vision_service.capture_screen(hide_self=req.hide_self, focus_window=req.focus_window)
         return vision_service.capture_screen()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Không thể chụp màn hình: {str(e)}")
