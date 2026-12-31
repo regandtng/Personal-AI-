@@ -14,8 +14,10 @@ class Database:
 
     @contextmanager
     def _get_connection(self):
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=15.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA busy_timeout=15000")
         try:
             yield conn
         finally:
@@ -78,6 +80,13 @@ class Database:
             if "images_json" not in cols:
                 cursor.execute("ALTER TABLE messages ADD COLUMN images_json TEXT DEFAULT ''")
 
+            # Bật WAL mode & tạo index để tăng tốc đọc/ghi lịch sử hội thoại
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+            cursor.execute("PRAGMA temp_store=MEMORY")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_id ON messages(session_id, id)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_updated_at ON sessions(updated_at DESC)")
+
             conn.commit()
             logger.info(f"Database initialized at {self.db_path}")
 
@@ -91,10 +100,21 @@ class Database:
             conn.commit()
             return {"id": session_id, "title": title}
 
-    def list_sessions(self) -> List[Dict[str, Any]]:
+    def list_sessions(self, query: Optional[str] = None) -> List[Dict[str, Any]]:
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT id, title, created_at, updated_at FROM sessions ORDER BY updated_at DESC")
+            q = (query or "").strip()
+            if q:
+                like = f"%{q}%"
+                cursor.execute("""
+                SELECT DISTINCT s.id, s.title, s.created_at, s.updated_at
+                FROM sessions s
+                LEFT JOIN messages m ON m.session_id = s.id
+                WHERE s.title LIKE ? OR m.content LIKE ?
+                ORDER BY s.updated_at DESC
+                """, (like, like))
+            else:
+                cursor.execute("SELECT id, title, created_at, updated_at FROM sessions ORDER BY updated_at DESC")
             rows = cursor.fetchall()
             return [dict(row) for row in rows]
 
@@ -147,21 +167,44 @@ class Database:
             conn.commit()
             return cursor.lastrowid
 
-    def get_messages(self, session_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+    def get_messages(
+        self,
+        session_id: str,
+        limit: int = 50,
+        before_id: Optional[int] = None,
+        exclude_message_id: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            conditions = ["session_id = ?"]
+            params: List[Any] = [session_id]
+            if before_id is not None:
+                conditions.append("id < ?")
+                params.append(before_id)
+            if exclude_message_id is not None:
+                conditions.append("id != ?")
+                params.append(exclude_message_id)
+            where_sql = " AND ".join(conditions)
+            params.append(limit)
+            cursor.execute(f"""
             SELECT * FROM (
                 SELECT id, role, content, model, tokens_in, tokens_out, duration_ms, created_at,
                        COALESCE(images_json, '') AS images_json
                 FROM messages
-                WHERE session_id = ?
+                WHERE {where_sql}
                 ORDER BY id DESC
                 LIMIT ?
             ) ORDER BY id ASC
-            """, (session_id, limit))
+            """, params)
             rows = cursor.fetchall()
             return [dict(row) for row in rows]
+
+    def count_messages(self, session_id: str) -> int:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT COUNT(*) AS cnt FROM messages WHERE session_id = ?", (session_id,))
+            row = cursor.fetchone()
+            return int(row["cnt"]) if row else 0
 
     # --- Memory Management Methods ---
     def add_memory(self, category: str, content: str, keywords: str = "") -> int:

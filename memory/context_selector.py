@@ -3,9 +3,16 @@ context_selector.py
 Chọn thông tin liên quan từ lịch sử hội thoại và bộ nhớ dài hạn
 để tối ưu hóa kích thước ngữ cảnh gửi tới LLM.
 """
+import re
 from typing import List, Dict, Any, Optional
 from core.config import settings
 from services.logger import logger
+
+VI_QUERY_STOPWORDS = {
+    "là", "của", "và", "hoặc", "nhưng", "nếu", "thì", "đã", "đang", "sẽ",
+    "tôi", "bạn", "mình", "có", "không", "gì", "nào", "sao", "thế", "vậy",
+    "nhé", "nhỉ", "ạ", "cho", "về", "với", "từ", "đến", "ở", "trong", "này", "đó",
+}
 
 
 class ContextSelector:
@@ -19,6 +26,12 @@ class ContextSelector:
         self.keep_recent = int(settings.context_keep_recent_messages)
         self.max_memory_items = int(settings.context_max_memory_items)
 
+    @staticmethod
+    def _extract_keywords(query: str) -> List[str]:
+        tokens = re.findall(r"[^\W_]+", (query or "").lower())
+        meaningful = [w for w in tokens if len(w) > 1 and w not in VI_QUERY_STOPWORDS]
+        return meaningful if meaningful else [w for w in tokens if len(w) > 1]
+
     def select_relevant_history(
         self,
         history: List[Dict[str, Any]],
@@ -28,13 +41,12 @@ class ContextSelector:
         """
         Chọn các tin nhắn lịch sử liên quan nhất.
         Luôn giữ các tin nhắn gần nhất (keep_recent) và bổ sung các tin
-        cũ chứa từ khóa trùng với query.
+        cũ chứa từ khóa trùng với query theo đúng thứ tự thời gian.
         """
         if not history:
             return []
 
-        limit = max_items or self.keep_recent
-        query_words = [w.lower() for w in query.split() if len(w) > 1]
+        query_words = self._extract_keywords(query)
 
         # Luôn giữ keep_recent tin cuối cùng
         recent = history[-self.keep_recent:] if len(history) > self.keep_recent else history[:]
@@ -44,18 +56,19 @@ class ContextSelector:
         if not query_words or not older:
             return recent
 
-        # Tìm các tin cũ có chứa từ khóa query
+        # Tìm các tin cũ có chứa từ khóa query (giữ index gốc để bảo toàn trình tự thời gian)
         scored_older = []
-        for msg in older:
+        for idx, msg in enumerate(older):
             content_lower = msg.get("content", "").lower()
             score = sum(1 for w in query_words if w in content_lower)
             if score > 0:
-                scored_older.append((score, msg))
+                scored_older.append((idx, score, msg))
 
-        scored_older.sort(key=lambda x: x[0], reverse=True)
-        # Luôn bao gồm các tin cũ khớp từ khóa (quan trọng cho fidelity),
-        # không bị giới hạn bởi limit - len(recent).
-        selected_older = [msg for _, msg in scored_older]
+        # Chọn tối đa các tin cũ điểm cao nhất (ưu tiên tin mới hơn nếu đồng điểm), rồi sắp lại theo thời gian
+        older_limit = max(1, max_items - len(recent)) if max_items else 16
+        scored_older.sort(key=lambda x: (x[1], x[0]), reverse=True)
+        top_older = sorted(scored_older[:older_limit], key=lambda x: x[0])
+        selected_older = [msg for _, _, msg in top_older]
 
         # Gộp: older được chọn (đầu) + recent (cuối), giữ thứ tự thời gian
         selected = selected_older + recent
@@ -79,7 +92,7 @@ class ContextSelector:
             return []
 
         limit = max_items or self.max_memory_items
-        query_words = [w.lower() for w in query.split() if len(w) > 1]
+        query_words = self._extract_keywords(query)
 
         def score(mem: Dict[str, Any]) -> int:
             content = (mem.get("content", "") + " " + mem.get("keywords", "")).lower()

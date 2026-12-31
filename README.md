@@ -61,7 +61,8 @@ PersonalAI/
 │   ├── test_context_management.py
 │   ├── test_exit_gate.py
 │   ├── test_voice.py
-│   └── test_vision.py
+│   ├── test_vision.py
+│   └── test_optimizations.py
 ├── bin/                         # (Local, gitignored) Binary Piper Windows
 ├── models/                      # (Local, gitignored) Model Whisper & Piper
 ├── requirements.txt
@@ -105,4 +106,5 @@ python tests/test_context_management.py
 python tests/test_exit_gate.py
 python tests/test_voice.py
 python tests/test_vision.py
+python tests/test_optimizations.py
 ```

@@ -1,8 +1,12 @@
 let currentSessionId = null;
 let isGenerating = false;
+let currentAbortController = null;
+let sessionSearchQuery = "";
+let sessionSearchTimer = null;
 
 // DOM Elements
 const sessionListEl = document.getElementById("session-list");
+const sessionSearchInput = document.getElementById("session-search-input");
 const btnNewChat = document.getElementById("btn-new-chat");
 const chatMessagesEl = document.getElementById("chat-messages");
 const chatForm = document.getElementById("chat-form");
@@ -66,6 +70,7 @@ const btnAddMemory = document.getElementById("btn-add-memory");
 document.addEventListener("DOMContentLoaded", async () => {
     setupInputAutoResize();
     setupSidebarTabs();
+    setupSessionSearch();
     setupVoiceControls();
     setupVisionControls();
     await checkSystemStatus();
@@ -73,9 +78,29 @@ document.addEventListener("DOMContentLoaded", async () => {
     await loadSessions();
     await loadMemories();
     
-    // Poll system status every 4 seconds
-    setInterval(checkSystemStatus, 4000);
+    // Poll system status gently (skipping while window is hidden)
+    scheduleStatusPoll();
 });
+
+function scheduleStatusPoll() {
+    setTimeout(async () => {
+        if (!document.hidden) {
+            await checkSystemStatus();
+        }
+        scheduleStatusPoll();
+    }, 4500);
+}
+
+function setupSessionSearch() {
+    if (!sessionSearchInput) return;
+    sessionSearchInput.addEventListener("input", () => {
+        clearTimeout(sessionSearchTimer);
+        sessionSearchTimer = setTimeout(() => {
+            sessionSearchQuery = sessionSearchInput.value.trim();
+            loadSessions();
+        }, 220);
+    });
+}
 
 // Setup Tab Switching (Chats vs Memories)
 function setupSidebarTabs() {
@@ -157,13 +182,41 @@ async function loadMemories() {
     }
 }
 
+const SEND_ICON_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>`;
+const STOP_ICON_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>`;
+
 function updateSendButtonState() {
+    if (isGenerating) {
+        btnSend.disabled = false;
+        btnSend.type = "button";
+        btnSend.classList.add("stop-mode");
+        btnSend.title = "Dừng tạo phản hồi (Esc)";
+        btnSend.innerHTML = STOP_ICON_SVG;
+        return;
+    }
+    btnSend.type = "submit";
+    btnSend.classList.remove("stop-mode");
+    btnSend.title = "Gửi tin nhắn";
+    btnSend.innerHTML = SEND_ICON_SVG;
     const hasContent = chatInput.value.trim().length > 0 || pendingImages.length > 0;
-    btnSend.disabled = !hasContent || isGenerating;
+    btnSend.disabled = !hasContent;
 }
 
 // Auto-expand textarea & toggle send button
 function setupInputAutoResize() {
+    btnSend.addEventListener("click", (e) => {
+        if (isGenerating && currentAbortController) {
+            e.preventDefault();
+            currentAbortController.abort();
+        }
+    });
+
+    document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && isGenerating && currentAbortController) {
+            currentAbortController.abort();
+        }
+    });
+
     chatInput.addEventListener("input", () => {
         chatInput.style.height = "auto";
         chatInput.style.height = Math.min(chatInput.scrollHeight, 160) + "px";
@@ -266,7 +319,10 @@ btnUnload.addEventListener("click", async () => {
 // Load Sessions List
 async function loadSessions() {
     try {
-        const res = await fetch("/api/sessions");
+        const url = sessionSearchQuery
+            ? `/api/sessions?q=${encodeURIComponent(sessionSearchQuery)}`
+            : "/api/sessions";
+        const res = await fetch(url);
         const data = await res.json();
         sessionListEl.innerHTML = "";
 
@@ -275,10 +331,12 @@ async function loadSessions() {
                 renderSessionItem(sess);
             });
 
-            // Select the most recent session if none selected
-            if (!currentSessionId) {
+            // Select the most recent session if none selected (only when not filtering empty)
+            if (!currentSessionId && !sessionSearchQuery) {
                 selectSession(data.sessions[0].id);
             }
+        } else if (sessionSearchQuery) {
+            sessionListEl.innerHTML = `<div style="font-size: 12px; color: var(--text-muted); text-align: center; padding: 18px 8px;">Không tìm thấy hội thoại phù hợp.</div>`;
         } else {
             // Create initial session if empty
             await createNewSession("Hội thoại đầu tiên");
@@ -297,6 +355,26 @@ function renderSessionItem(sess) {
     titleSpan.className = "session-title-text";
     titleSpan.textContent = sess.title || "Cuộc trò chuyện mới";
 
+    const actions = document.createElement("div");
+    actions.className = "session-actions";
+
+    const renameBtn = document.createElement("button");
+    renameBtn.className = "btn-rename-session";
+    renameBtn.textContent = "✎";
+    renameBtn.title = "Đổi tên hội thoại";
+    renameBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const nextTitle = prompt("Nhập tên mới cho cuộc hội thoại:", sess.title || "");
+        if (nextTitle && nextTitle.trim()) {
+            await fetch(`/api/sessions/${sess.id}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ title: nextTitle.trim() })
+            });
+            await loadSessions();
+        }
+    });
+
     const delBtn = document.createElement("button");
     delBtn.className = "btn-del-session";
     delBtn.textContent = "✕";
@@ -308,8 +386,11 @@ function renderSessionItem(sess) {
         }
     });
 
+    actions.appendChild(renameBtn);
+    actions.appendChild(delBtn);
+
     item.appendChild(titleSpan);
-    item.appendChild(delBtn);
+    item.appendChild(actions);
 
     item.addEventListener("click", () => {
         selectSession(sess.id);
@@ -339,74 +420,7 @@ btnNewChat.addEventListener("click", () => {
     createNewSession("Cuộc trò chuyện mới");
 });
 
-// Select Session & Load History
-async function selectSession(sessionId) {
-    currentSessionId = sessionId;
-
-    // Update active highlight in sidebar
-    document.querySelectorAll(".session-item").forEach(el => {
-        el.classList.toggle("active", el.dataset.id === sessionId);
-    });
-
-    // Clear chat area
-    chatMessagesEl.innerHTML = "";
-
-    try {
-        const res = await fetch(`/api/sessions/${sessionId}/messages`);
-        const data = await res.json();
-
-        if (data.messages && data.messages.length > 0) {
-            data.messages.forEach(msg => {
-                let parsedImages = [];
-                let screenWindow = null;
-                if (msg.images_json) {
-                    try {
-                        const parsed = JSON.parse(msg.images_json);
-                        if (Array.isArray(parsed)) {
-                            parsedImages = parsed;
-                        } else if (parsed && parsed.mode === "auto_screen") {
-                            screenWindow = parsed.window || "Màn hình Desktop";
-                            parsedImages = Array.isArray(parsed.images) ? parsed.images : [];
-                        }
-                    } catch (_) {}
-                }
-                appendMessageBubble(msg.role, msg.content, {
-                    model: msg.model,
-                    duration_ms: msg.duration_ms,
-                    images: parsedImages,
-                    screenWindow: screenWindow
-                });
-            });
-        } else {
-            // Show welcome card
-            chatMessagesEl.appendChild(welcomeCard);
-        }
-        scrollToBottom();
-    } catch (err) {
-        console.error("Error loading messages:", err);
-    }
-}
-
-// Delete Session
-async function deleteSession(sessionId) {
-    try {
-        await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
-        if (currentSessionId === sessionId) {
-            currentSessionId = null;
-        }
-        await loadSessions();
-    } catch (err) {
-        console.error("Failed to delete session:", err);
-    }
-}
-
-// Append Message Bubble
-function appendMessageBubble(role, content, meta = null) {
-    // Hide welcome card if present
-    if (welcomeCard.parentElement) {
-        welcomeCard.remove();
-    }
-
+function buildMessageElement(role, content, meta = null) {
     const row = document.createElement("div");
     row.className = `message-row ${role}`;
 
@@ -437,11 +451,12 @@ function appendMessageBubble(role, content, meta = null) {
         bubble.appendChild(imgGrid);
     }
 
+    const textNode = document.createElement("div");
+    textNode.className = "message-text";
     if (content) {
-        const textNode = document.createElement("div");
         textNode.textContent = content;
-        bubble.appendChild(textNode);
     }
+    bubble.appendChild(textNode);
 
     if (meta && role === "assistant" && (meta.duration_ms || meta.model)) {
         const metaDiv = document.createElement("div");
@@ -457,13 +472,140 @@ function appendMessageBubble(role, content, meta = null) {
     }
 
     row.appendChild(bubble);
+    return { row, bubble, textNode };
+}
+
+function parseStoredMessageMeta(msg) {
+    let parsedImages = [];
+    let screenWindow = null;
+    if (msg.images_json) {
+        try {
+            const parsed = JSON.parse(msg.images_json);
+            if (Array.isArray(parsed)) {
+                parsedImages = parsed;
+            } else if (parsed && parsed.mode === "auto_screen") {
+                screenWindow = parsed.window || "Màn hình Desktop";
+                parsedImages = Array.isArray(parsed.images) ? parsed.images : [];
+            }
+        } catch (_) {}
+    }
+    return {
+        model: msg.model,
+        duration_ms: msg.duration_ms,
+        images: parsedImages,
+        screenWindow: screenWindow
+    };
+}
+
+// Select Session & Load History (với phân trang tin nhắn cũ)
+async function selectSession(sessionId) {
+    currentSessionId = sessionId;
+
+    // Update active highlight in sidebar
+    document.querySelectorAll(".session-item").forEach(el => {
+        el.classList.toggle("active", el.dataset.id === sessionId);
+    });
+
+    // Clear chat area
+    chatMessagesEl.innerHTML = "";
+
+    try {
+        const res = await fetch(`/api/sessions/${sessionId}/messages?limit=100`);
+        const data = await res.json();
+
+        if (data.messages && data.messages.length > 0) {
+            if (data.has_more) {
+                renderLoadMoreBanner(sessionId, data.messages[0].id);
+            }
+            const frag = document.createDocumentFragment();
+            data.messages.forEach(msg => {
+                const { row } = buildMessageElement(msg.role, msg.content, parseStoredMessageMeta(msg));
+                frag.appendChild(row);
+            });
+            chatMessagesEl.appendChild(frag);
+        } else {
+            // Show welcome card
+            chatMessagesEl.appendChild(welcomeCard);
+        }
+        scrollToBottom();
+    } catch (err) {
+        console.error("Error loading messages:", err);
+    }
+}
+
+function renderLoadMoreBanner(sessionId, oldestMessageId) {
+    const wrap = document.createElement("div");
+    wrap.className = "load-more-wrap";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn-load-more";
+    btn.textContent = "↑ Tải thêm tin nhắn cũ";
+    btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        btn.textContent = "Đang tải...";
+        try {
+            const prevHeight = chatMessagesEl.scrollHeight;
+            const res = await fetch(`/api/sessions/${sessionId}/messages?limit=100&before_id=${oldestMessageId}`);
+            const data = await res.json();
+            wrap.remove();
+            if (data.messages && data.messages.length > 0) {
+                const frag = document.createDocumentFragment();
+                if (data.has_more) {
+                    renderLoadMoreBanner(sessionId, data.messages[0].id);
+                }
+                data.messages.forEach(msg => {
+                    const { row } = buildMessageElement(msg.role, msg.content, parseStoredMessageMeta(msg));
+                    frag.appendChild(row);
+                });
+                const existingBanner = chatMessagesEl.querySelector(".load-more-wrap");
+                if (existingBanner) {
+                    existingBanner.after(frag);
+                } else {
+                    chatMessagesEl.prepend(frag);
+                }
+                chatMessagesEl.scrollTop += (chatMessagesEl.scrollHeight - prevHeight);
+            }
+        } catch (err) {
+            btn.disabled = false;
+            btn.textContent = "↑ Thử tải lại tin nhắn cũ";
+        }
+    });
+    wrap.appendChild(btn);
+    chatMessagesEl.prepend(wrap);
+}
+
+// Delete Session
+async function deleteSession(sessionId) {
+    try {
+        await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
+        if (currentSessionId === sessionId) {
+            currentSessionId = null;
+        }
+        await loadSessions();
+    } catch (err) {
+        console.error("Failed to delete session:", err);
+    }
+}
+
+// Append Message Bubble
+function appendMessageBubble(role, content, meta = null) {
+    if (welcomeCard.parentElement) {
+        welcomeCard.remove();
+    }
+    const { row, bubble } = buildMessageElement(role, content, meta);
     chatMessagesEl.appendChild(row);
     scrollToBottom();
     return bubble;
 }
 
-function scrollToBottom() {
-    chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+function isNearBottom(threshold = 90) {
+    return (chatMessagesEl.scrollHeight - chatMessagesEl.scrollTop - chatMessagesEl.clientHeight) <= threshold;
+}
+
+function scrollToBottom(force = true) {
+    if (force || isNearBottom()) {
+        chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+    }
 }
 
 // Handle Chat Form Submit
@@ -520,11 +662,28 @@ chatForm.addEventListener("submit", async (e) => {
     
     // Create empty Assistant bubble for streaming
     const assistantBubble = appendMessageBubble("assistant", "");
+    const assistantTextEl = assistantBubble.querySelector(".message-text");
+    currentAbortController = new AbortController();
+
+    let fullText = "";
+    let rafPending = false;
+    let lastTtsBtn = null;
+    let autoTtsTriggered = false;
+
+    const flushStreamingText = () => {
+        rafPending = false;
+        const shouldFollow = isNearBottom();
+        assistantTextEl.textContent = fullText;
+        if (shouldFollow) {
+            scrollToBottom(true);
+        }
+    };
 
     try {
         const response = await fetch("/api/chat", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            signal: currentAbortController.signal,
             body: JSON.stringify({
                 session_id: currentSessionId,
                 message: message,
@@ -543,9 +702,6 @@ chatForm.addEventListener("submit", async (e) => {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let sseBuffer = "";
-        let fullText = "";
-        let lastTtsBtn = null;
-        let autoTtsTriggered = false;
 
         while (true) {
             const { value, done } = await reader.read();
@@ -563,8 +719,10 @@ chatForm.addEventListener("submit", async (e) => {
                         
                         if (payload.type === "token") {
                             fullText += payload.content;
-                            assistantBubble.textContent = fullText;
-                            scrollToBottom();
+                            if (!rafPending) {
+                                rafPending = true;
+                                requestAnimationFrame(flushStreamingText);
+                            }
                         } else if (payload.type === "memory_saved") {
                             const chip = document.createElement("div");
                             chip.className = "memory-saved-chip";
@@ -577,11 +735,12 @@ chatForm.addEventListener("submit", async (e) => {
                             warnEl.style.fontSize = "12px";
                             warnEl.style.marginBottom = "6px";
                             warnEl.textContent = payload.content;
-                            assistantBubble.prepend(warnEl);
+                            assistantBubble.insertBefore(warnEl, assistantTextEl);
                         } else if (payload.type === "error") {
-                            assistantBubble.textContent = "⚠️ " + payload.content;
-                            assistantBubble.style.color = "var(--danger)";
+                            assistantTextEl.textContent = "⚠️ " + payload.content;
+                            assistantTextEl.style.color = "var(--danger)";
                         } else if (payload.type === "done") {
+                            flushStreamingText();
                             if (payload.stats) {
                                 const metaDiv = document.createElement("div");
                                 metaDiv.className = "message-meta";
@@ -605,18 +764,29 @@ chatForm.addEventListener("submit", async (e) => {
             }
         }
 
+        flushStreamingText();
         if (autoTtsEnabled && fullText && !autoTtsTriggered) {
             autoTtsTriggered = true;
             playTTS(fullText, lastTtsBtn);
         }
 
-        // Refresh sessions list to update timestamp & title
+        // Refresh sessions list to update timestamp & auto-title
         await loadSessions();
 
     } catch (err) {
-        assistantBubble.textContent = "⚠️ Đã xảy ra lỗi kết nối: " + err.message;
-        assistantBubble.style.color = "var(--danger)";
+        if (err && err.name === "AbortError") {
+            flushStreamingText();
+            const stopNote = document.createElement("div");
+            stopNote.className = "message-meta";
+            stopNote.textContent = "⏹ Đã dừng tạo phản hồi";
+            assistantBubble.appendChild(stopNote);
+            await loadSessions();
+        } else {
+            assistantTextEl.textContent = "⚠️ Đã xảy ra lỗi kết nối: " + err.message;
+            assistantTextEl.style.color = "var(--danger)";
+        }
     } finally {
+        currentAbortController = null;
         isGenerating = false;
         updateSendButtonState();
         chatInput.focus();

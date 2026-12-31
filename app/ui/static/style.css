@@ -962,3 +962,101 @@ body.compact-mode .chat-messages {
 body.compact-mode .chat-input-area {
     padding: 8px 12px 12px 12px;
 }
+
+/* =========================================
+   History Search, Rename, Load More & Stop Stream
+   ========================================= */
+.session-search-wrap {
+    padding: 0 2px 10px 2px;
+}
+
+.session-search-input {
+    width: 100%;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-size: 12px;
+    padding: 6px 10px;
+    outline: none;
+    transition: border-color 0.15s ease;
+}
+
+.session-search-input:focus {
+    border-color: var(--border-hover);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.session-search-input::placeholder {
+    color: var(--text-muted);
+}
+
+.session-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+.btn-rename-session {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 2px 5px;
+    border-radius: 4px;
+    opacity: 0;
+    transition: all 0.15s ease;
+    font-size: 11px;
+}
+
+.session-item:hover .btn-rename-session {
+    opacity: 0.7;
+}
+
+.btn-rename-session:hover {
+    opacity: 1 !important;
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.load-more-wrap {
+    display: flex;
+    justify-content: center;
+    padding: 4px 0 12px 0;
+}
+
+.btn-load-more {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 12px;
+    padding: 5px 14px;
+    border-radius: 14px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.btn-load-more:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
+    border-color: var(--border-hover);
+}
+
+.btn-send.stop-mode {
+    background-color: rgba(239, 68, 68, 0.2) !important;
+    color: #f87171 !important;
+    border: 1px solid rgba(239, 68, 68, 0.5) !important;
+    cursor: pointer !important;
+    opacity: 1 !important;
+}
+
+.btn-send.stop-mode:hover {
+    background-color: rgba(239, 68, 68, 0.32) !important;
+    color: #fecaca !important;
+}
+
+.message-text {
+    white-space: pre-wrap;
+    word-break: break-word;
+}

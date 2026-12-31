@@ -88,10 +88,12 @@ class ContextSummarizer:
 
         if user_topics:
             parts.append("Người dùng đã thảo luận:")
-            parts.extend(user_topics[:5])
+            selected_u = user_topics if len(user_topics) <= 8 else (user_topics[:4] + user_topics[-4:])
+            parts.extend(selected_u)
         if assistant_actions:
             parts.append("AI đã trả lời / thực hiện:")
-            parts.extend(assistant_actions[:5])
+            selected_a = assistant_actions if len(assistant_actions) <= 8 else (assistant_actions[:4] + assistant_actions[-4:])
+            parts.extend(selected_a)
 
         if not parts:
             parts.append("Không có nội dung đáng ghi nhận.")

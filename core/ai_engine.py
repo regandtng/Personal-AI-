@@ -1,3 +1,4 @@
+import asyncio
 import json
 import time
 from typing import AsyncGenerator, Dict, Any, List, Optional
@@ -78,7 +79,7 @@ class AIEngine:
             images_json = json.dumps(thumbnails)
         else:
             images_json = ""
-        db.add_message(
+        user_msg_id = db.add_message(
             session_id=session_id,
             role="user",
             content=effective_message,
@@ -122,12 +123,13 @@ class AIEngine:
                 }
                 return
 
-        # 5. Build full context via Context Manager
+        # 5. Build full context via Context Manager (loại trừ user_msg_id vừa lưu để không gửi lặp 2 lần)
         context = context_manager.build_context(
             session_id=session_id,
             user_message=effective_message,
             history_limit=50,
             memory_limit=int(settings.context_max_memory_items),
+            exclude_message_id=user_msg_id,
         )
 
         messages: List[Dict[str, Any]] = context["messages"]
@@ -224,6 +226,21 @@ class AIEngine:
                 }
             }
 
+        except asyncio.CancelledError:
+            # Người dùng bấm Dừng hoặc ngắt kết nối: lưu phần phản hồi đã sinh nếu có rồi thoát gọn
+            if full_assistant_reply.strip():
+                duration_ms = int((time.time() - start_time) * 1000)
+                db.add_message(
+                    session_id=session_id,
+                    role="assistant",
+                    content=full_assistant_reply.strip() + " *(đã dừng)*",
+                    model=selected_model,
+                    tokens_in=tokens_in,
+                    tokens_out=tokens_out,
+                    duration_ms=duration_ms
+                )
+            logger.info(f"Streaming cancelled by client for session {session_id[:8]}...")
+            raise
         except Exception as e:
             err_detail = str(e).strip() or type(e).__name__
             if "Timeout" in type(e).__name__:

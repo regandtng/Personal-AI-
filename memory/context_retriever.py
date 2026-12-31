@@ -28,7 +28,8 @@ class ContextRetriever:
         session_id: str,
         user_query: str,
         history_limit: int = 50,
-        memory_limit: int = 6
+        memory_limit: int = 6,
+        exclude_message_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Trả về dict chứa:
@@ -37,8 +38,12 @@ class ContextRetriever:
         - entities: kết quả giải quyết đại từ (nếu có)
         - raw_history: toàn bộ lịch sử gốc (để tính toán/tóm tắt sau)
         """
-        # 1. Lấy toàn bộ lịch sử từ DB
-        raw_history = db.get_messages(session_id, limit=history_limit)
+        # 1. Lấy lịch sử từ DB (loại trừ tin nhắn mới vừa lưu nếu có exclude_message_id)
+        raw_history = db.get_messages(
+            session_id,
+            limit=history_limit,
+            exclude_message_id=exclude_message_id,
+        )
         history = [{"role": m["role"], "content": m["content"]} for m in raw_history]
 
         # 2. Chọn lịch sử liên quan

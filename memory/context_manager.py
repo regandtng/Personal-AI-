@@ -34,6 +34,7 @@ class ContextManager:
         user_message: str,
         history_limit: int = 50,
         memory_limit: int = 6,
+        exclude_message_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Xây dựng ngữ cảnh hoàn chỉnh cho một lượt hội thoại.
@@ -53,6 +54,7 @@ class ContextManager:
             user_query=user_message,
             history_limit=history_limit,
             memory_limit=memory_limit,
+            exclude_message_id=exclude_message_id,
         )
 
         history = ctx["history"]
@@ -63,13 +65,21 @@ class ContextManager:
         aggregation_needed = ctx["aggregation_needed"]
         numbers_found = ctx["numbers_found"]
 
-        # 2. Tóm tắt nếu lịch sử quá dài
+        # 2. Tóm tắt nếu lịch sử quá dài và ép vừa ngân sách token của context window
         if summarizer.should_summarize(history):
             history = summarizer.summarize(history)
             logger.debug("[ContextManager] Applied history summarization")
 
-        # 3. Định dạng memory thành chuỗi context
+        # 3. Định dạng memory thành chuỗi context & tính ngân sách token còn lại cho history
         memory_context = self._format_memory_context(memories)
+        reserved_tokens = (
+            selector.estimate_tokens(settings.system_prompt)
+            + selector.estimate_tokens(memory_context or "")
+            + selector.estimate_tokens(user_message)
+            + 512  # Dành sẵn headroom cho output và system notes
+        )
+        history_budget = max(800, self.max_history_tokens - reserved_tokens)
+        history = summarizer.compress_to_budget(history, token_budget=history_budget)
 
         # 4. Tool Router (calculator, ...)
         tool_result = None

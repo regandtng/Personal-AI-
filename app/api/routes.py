@@ -1,3 +1,4 @@
+import asyncio
 import json
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse, Response
@@ -28,6 +29,9 @@ class CaptureScreenRequest(BaseModel):
 
 class NewSessionRequest(BaseModel):
     title: Optional[str] = None
+
+class RenameSessionRequest(BaseModel):
+    title: str
 
 class UnloadModelRequest(BaseModel):
     model_name: str
@@ -67,18 +71,29 @@ async def unload_model(req: UnloadModelRequest):
     return {"success": success, "model": req.model_name}
 
 @router.get("/sessions")
-def list_sessions():
-    return {"sessions": orchestrator.list_sessions()}
+def list_sessions(q: Optional[str] = None):
+    return {"sessions": orchestrator.list_sessions(query=q)}
 
 @router.post("/sessions")
 def create_session(req: NewSessionRequest):
     new_sess = orchestrator.create_new_session(req.title)
     return new_sess
 
+@router.patch("/sessions/{session_id}")
+def rename_session(session_id: str, req: RenameSessionRequest):
+    if not req.title.strip():
+        raise HTTPException(status_code=400, detail="Tên hội thoại không được để trống")
+    orchestrator.rename_session(session_id, req.title)
+    return {"success": True, "title": req.title.strip()[:80]}
+
 @router.get("/sessions/{session_id}/messages")
-def get_session_messages(session_id: str):
-    messages = orchestrator.get_session_messages(session_id)
-    return {"messages": messages}
+def get_session_messages(session_id: str, limit: int = 100, before_id: Optional[int] = None):
+    safe_limit = max(1, min(limit, 500))
+    rows = orchestrator.get_session_messages(session_id, limit=safe_limit + 1, before_id=before_id)
+    has_more = len(rows) > safe_limit
+    messages = rows[1:] if has_more else rows
+    total = orchestrator.count_session_messages(session_id)
+    return {"messages": messages, "has_more": has_more, "total": total}
 
 @router.delete("/sessions/{session_id}")
 def delete_session(session_id: str):
@@ -105,12 +120,12 @@ def delete_memory(memory_id: int):
     return {"success": True}
 
 @router.post("/chat")
-async def chat_endpoint(req: ChatRequest):
+async def chat_endpoint(req: ChatRequest, request: Request):
     if not req.message.strip() and not req.images:
         raise HTTPException(status_code=400, detail="Tin nhắn hoặc hình ảnh không được để trống")
 
     async def event_generator():
-        async for chunk in orchestrator.handle_user_chat(
+        stream = orchestrator.handle_user_chat(
             session_id=req.session_id,
             message=req.message,
             model=req.model,
@@ -118,9 +133,17 @@ async def chat_endpoint(req: ChatRequest):
             auto_screen=req.auto_screen,
             screen_window=req.screen_window,
             open_windows=req.open_windows
-        ):
-            # Server-Sent Event format: data: {json}\n\n
-            yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+        )
+        try:
+            async for chunk in stream:
+                if await request.is_disconnected():
+                    break
+                # Server-Sent Event format: data: {json}\n\n
+                yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+        except asyncio.CancelledError:
+            pass
+        finally:
+            await stream.aclose()
 
     return StreamingResponse(
         event_generator(),
