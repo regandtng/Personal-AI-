@@ -1066,19 +1066,47 @@ body {
     background: rgba(59, 130, 246, 0.22);
 }
 
-body.compact-mode .sidebar {
-    display: none;
+body.compact-mode .sidebar,
+body.compact-mode .sidebar-resizer {
+    display: none !important;
 }
 
 body.compact-mode .top-bar {
-    padding: 8px 12px;
+    padding: 6px 10px;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 5px;
+    min-height: 40px;
     height: auto;
+}
+
+body.compact-mode .status-group {
+    gap: 5px;
+}
+
+body.compact-mode .status-pill {
+    font-size: 10.5px;
+    padding: 2px 8px;
+}
+
+body.compact-mode .model-control-group {
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+body.compact-mode .select-dropdown {
+    max-width: 105px;
+    font-size: 11px;
+    padding: 3px 6px;
+}
+
+body.compact-mode .top-bar .btn {
+    font-size: 11px;
+    padding: 4px 7px;
 }
 
 body.compact-mode #resource-status,
 body.compact-mode #btn-unload,
+body.compact-mode #btn-expand-sidebar,
 body.compact-mode .shortcut-hint {
     display: none;
 }

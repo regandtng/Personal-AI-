@@ -29,13 +29,52 @@ def start_backend_server():
     server.run()
 
 
-def _get_work_area():
-    """Lấy kích thước vùng làm việc màn hình (trừ Taskbar) trên Windows."""
+def _get_logical_work_area(window=None):
+    """
+    Lấy vùng làm việc màn hình (trừ Taskbar) tính theo logical pixels
+    khớp hoàn toàn với hệ tọa độ resize/move của pywebview (EdgeWebView2 DPI-aware).
+    """
     if sys.platform == "win32":
         try:
+            scale = 1.0
+            hwnd = None
+            native = getattr(window, "native", None) if window is not None else None
+            if native is not None:
+                scale = float(getattr(native, "_scale", 1.0) or 1.0)
+                try:
+                    hwnd = native.Handle.ToInt32()
+                except Exception:
+                    hwnd = None
+
+            class MONITORINFO(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", ctypes.wintypes.DWORD),
+                    ("rcMonitor", ctypes.wintypes.RECT),
+                    ("rcWork", ctypes.wintypes.RECT),
+                    ("dwFlags", ctypes.wintypes.DWORD),
+                ]
+
+            if hwnd:
+                hmon = ctypes.windll.user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+                mi = MONITORINFO()
+                mi.cbSize = ctypes.sizeof(MONITORINFO)
+                if ctypes.windll.user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                    r = mi.rcWork
+                    return (
+                        int(r.left / scale),
+                        int(r.top / scale),
+                        int(r.right / scale),
+                        int(r.bottom / scale),
+                    )
+
             rect = ctypes.wintypes.RECT()
             ctypes.windll.user32.SystemParametersInfoW(48, 0, ctypes.byref(rect), 0)
-            return rect.left, rect.top, rect.right, rect.bottom
+            return (
+                int(rect.left / scale),
+                int(rect.top / scale),
+                int(rect.right / scale),
+                int(rect.bottom / scale),
+            )
         except Exception:
             pass
     return 0, 0, 1366, 768
@@ -47,6 +86,7 @@ class DesktopBridge:
     def __init__(self):
         self.window = None
         self.is_compact = False
+        self._saved_bounds = None
 
     def attach(self, window):
         self.window = window
@@ -55,23 +95,44 @@ class DesktopBridge:
         if self.window is None:
             return {"pinned": False, "supported": False}
 
-        left, top, right, bottom = _get_work_area()
-        work_w = right - left
-        work_h = bottom - top
+        left, top, right, bottom = _get_logical_work_area(self.window)
+        work_w = max(480, right - left)
+        work_h = max(520, bottom - top)
 
         self.is_compact = not self.is_compact
         if self.is_compact:
-            w = 430
-            h = min(700, max(540, work_h - 32))
+            try:
+                self._saved_bounds = (
+                    int(self.window.x),
+                    int(self.window.y),
+                    int(self.window.width),
+                    int(self.window.height),
+                )
+            except Exception:
+                self._saved_bounds = None
+
+            w = min(430, max(380, work_w - 24))
+            h = min(700, max(520, work_h - 24))
+            target_x = max(left + 8, right - w - 12)
+            target_y = top + 12
             self.window.on_top = True
             self.window.resize(w, h)
-            self.window.move(max(left, right - w - 16), top + 16)
+            self.window.move(target_x, target_y)
         else:
-            w = min(1100, work_w - 40)
-            h = min(740, work_h - 40)
             self.window.on_top = False
-            self.window.resize(w, h)
-            self.window.move(left + max(0, (work_w - w) // 2), top + max(0, (work_h - h) // 2))
+            if self._saved_bounds and self._saved_bounds[2] >= 500:
+                sx, sy, sw, sh = self._saved_bounds
+                sw = min(sw, work_w - 16)
+                sh = min(sh, work_h - 16)
+                sx = max(left, min(sx, right - sw))
+                sy = max(top, min(sy, bottom - sh))
+                self.window.resize(sw, sh)
+                self.window.move(sx, sy)
+            else:
+                w = min(1100, work_w - 40)
+                h = min(740, work_h - 40)
+                self.window.resize(w, h)
+                self.window.move(left + max(0, (work_w - w) // 2), top + max(0, (work_h - h) // 2))
 
         return {"pinned": self.is_compact, "supported": True}
 
