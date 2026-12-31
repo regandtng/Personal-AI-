@@ -85,6 +85,7 @@ class DesktopBridge:
 
     def __init__(self):
         self.window = None
+        self.pin_mode = "normal"  # "normal" | "pinned" | "mini"
         self.is_compact = False
         self._saved_bounds = None
         self._was_maximized = False
@@ -106,8 +107,9 @@ class DesktopBridge:
         return True
 
     def unpin_if_compact(self):
-        if not self.is_compact or self.window is None:
-            return {"pinned": False}
+        if self.pin_mode == "normal" or self.window is None:
+            return {"mode": "normal", "pinned": False}
+        self.pin_mode = "normal"
         self.is_compact = False
         self._was_maximized = False
         native = getattr(self.window, "native", None)
@@ -122,49 +124,59 @@ class DesktopBridge:
             self.window.on_top = False
 
         self._run_on_ui(_clear_topmost)
-        return {"pinned": False}
+        return {"mode": "normal", "pinned": False}
 
-    def toggle_compact_pin(self):
+    def set_pin_mode(self, target_mode: str):
         if self.window is None:
-            return {"pinned": False, "supported": False}
+            return {"mode": "normal", "pinned": False, "supported": False}
 
+        mode = target_mode if target_mode in ("normal", "pinned", "mini") else "normal"
         left, top, right, bottom = _get_logical_work_area(self.window)
         work_w = max(480, right - left)
         work_h = max(520, bottom - top)
         native = getattr(self.window, "native", None)
         scale = float(getattr(native, "_scale", 1.0) or 1.0) if native is not None else 1.0
 
-        self.is_compact = not self.is_compact
-        if self.is_compact:
-            def _pin():
+        prev_mode = self.pin_mode
+        self.pin_mode = mode
+        self.is_compact = mode != "normal"
+
+        if mode in ("pinned", "mini"):
+            def _apply_compact():
                 import webview.platforms.winforms as wf
-                is_max = False
-                if native is not None:
-                    try:
-                        is_max = native.WindowState == wf.WinForms.FormWindowState.Maximized
-                    except Exception:
-                        is_max = False
-                self._was_maximized = is_max
-
-                if is_max:
-                    self._saved_bounds = None
+                if prev_mode == "normal":
+                    is_max = False
                     if native is not None:
-                        native.WindowState = wf.WinForms.FormWindowState.Normal
-                else:
-                    try:
-                        self._saved_bounds = (
-                            int(self.window.x),
-                            int(self.window.y),
-                            int(self.window.width),
-                            int(self.window.height),
-                        )
-                    except Exception:
+                        try:
+                            is_max = native.WindowState == wf.WinForms.FormWindowState.Maximized
+                        except Exception:
+                            is_max = False
+                    self._was_maximized = is_max
+                    if is_max:
                         self._saved_bounds = None
+                        if native is not None:
+                            native.WindowState = wf.WinForms.FormWindowState.Normal
+                    else:
+                        try:
+                            self._saved_bounds = (
+                                int(self.window.x),
+                                int(self.window.y),
+                                int(self.window.width),
+                                int(self.window.height),
+                            )
+                        except Exception:
+                            self._saved_bounds = None
 
-                w = min(430, max(380, work_w - 24))
-                h = min(700, max(520, work_h - 24))
-                target_x = max(left + 8, right - w - 12)
-                target_y = top + 12
+                if mode == "mini":
+                    w = min(360, max(320, work_w - 24))
+                    h = 112
+                else:
+                    w = min(390, max(340, work_w - 24))
+                    h = min(540, max(440, work_h - 48))
+
+                # Neo ở góc DƯỚI-PHẢI (ngay trên Taskbar) để không che nút đóng/menu của app phía sau
+                target_x = max(left + 8, right - w - 16)
+                target_y = max(top + 8, bottom - h - 14)
 
                 if native is not None:
                     native.TopMost = True
@@ -183,7 +195,7 @@ class DesktopBridge:
                     self.window.resize(w, h)
                     self.window.move(target_x, target_y)
 
-            self._run_on_ui(_pin)
+            self._run_on_ui(_apply_compact)
         else:
             def _unpin():
                 import webview.platforms.winforms as wf
@@ -228,7 +240,11 @@ class DesktopBridge:
 
             self._run_on_ui(_unpin)
 
-        return {"pinned": self.is_compact, "supported": True}
+        return {"mode": self.pin_mode, "pinned": self.is_compact, "supported": True}
+
+    def toggle_compact_pin(self):
+        next_mode = "pinned" if self.pin_mode == "normal" else "normal"
+        return self.set_pin_mode(next_mode)
 
 
 def main():
@@ -257,7 +273,7 @@ def main():
         url=target_url,
         width=1100,
         height=740,
-        min_size=(400, 520),
+        min_size=(320, 96),
         text_select=True,
         confirm_close=False,
         js_api=bridge
