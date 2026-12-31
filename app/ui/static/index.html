@@ -9,11 +9,14 @@
 <body>
     <div class="app-layout">
         <!-- Sidebar -->
-        <aside class="sidebar">
+        <aside id="sidebar" class="sidebar">
             <div class="sidebar-header">
                 <div class="app-brand">
-                    <span class="brand-avatar">P</span>
-                    <h2>Personal AI</h2>
+                    <div class="app-brand-left">
+                        <span class="brand-avatar">P</span>
+                        <h2>Personal AI</h2>
+                    </div>
+                    <button id="btn-collapse-sidebar" class="btn-panel-toggle" title="Ẩn thanh bên (Ctrl+B)">«</button>
                 </div>
                 <button id="btn-new-chat" class="btn btn-new-chat" title="Tạo cuộc hội thoại mới">
                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -66,12 +69,20 @@
                 </div>
             </div>
         </aside>
+        <div id="sidebar-resizer" class="sidebar-resizer" title="Kéo để mở rộng / thu hẹp thanh bên (Nhấn đúp để đặt lại)"></div>
 
         <!-- Main Chat Container -->
         <main class="main-content">
+            <!-- Nút nổi nhỏ khi Sidebar hoặc Top Bar đang ẩn -->
+            <div id="floating-panel-controls" class="floating-panel-controls hidden">
+                <button id="btn-float-sidebar" class="btn-float-restore hidden" title="Hiện thanh bên (Ctrl+B)">☰ Hội thoại</button>
+                <button id="btn-float-topbar" class="btn-float-restore hidden" title="Hiện thanh công cụ (Ctrl+Shift+H)">⌄ Công cụ</button>
+            </div>
+
             <!-- Header bar with System Monitor -->
-            <header class="top-bar">
+            <header id="top-bar" class="top-bar">
                 <div class="status-group">
+                    <button id="btn-expand-sidebar" class="btn-panel-toggle hidden" title="Hiện thanh bên (Ctrl+B)">☰</button>
                     <div id="ollama-status" class="status-pill offline" title="Trạng thái kết nối Ollama">
                         <span class="pill-dot"></span>
                         <span id="ollama-status-text">Ollama: Đang kiểm tra...</span>
@@ -98,6 +109,7 @@
                     <button id="btn-unload" class="btn btn-ghost" title="Giải phóng mô hình khỏi RAM khi không dùng">
                         Giải phóng RAM
                     </button>
+                    <button id="btn-collapse-topbar" class="btn-panel-toggle" title="Thu gọn / ẩn thanh trên (Ctrl+Shift+H)">⌃</button>
                 </div>
             </header>
 

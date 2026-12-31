@@ -68,6 +68,7 @@ const btnAddMemory = document.getElementById("btn-add-memory");
 
 // Initialize
 document.addEventListener("DOMContentLoaded", async () => {
+    setupPanelLayoutControls();
     setupInputAutoResize();
     setupSidebarTabs();
     setupSessionSearch();
@@ -81,6 +82,113 @@ document.addEventListener("DOMContentLoaded", async () => {
     // Poll system status gently (skipping while window is hidden)
     scheduleStatusPoll();
 });
+
+function setupPanelLayoutControls() {
+    const sidebarEl = document.getElementById("sidebar");
+    const sidebarResizer = document.getElementById("sidebar-resizer");
+    const topBarEl = document.getElementById("top-bar");
+    const btnCollapseSidebar = document.getElementById("btn-collapse-sidebar");
+    const btnExpandSidebar = document.getElementById("btn-expand-sidebar");
+    const btnCollapseTopbar = document.getElementById("btn-collapse-topbar");
+    const floatingControls = document.getElementById("floating-panel-controls");
+    const btnFloatSidebar = document.getElementById("btn-float-sidebar");
+    const btnFloatTopbar = document.getElementById("btn-float-topbar");
+
+    if (!sidebarEl || !topBarEl) return;
+
+    let sidebarCollapsed = localStorage.getItem("pai_sidebar_collapsed") === "1";
+    let topbarCollapsed = localStorage.getItem("pai_topbar_collapsed") === "1";
+    const savedWidth = parseInt(localStorage.getItem("pai_sidebar_width") || "260", 10);
+    if (!Number.isNaN(savedWidth) && savedWidth >= 190 && savedWidth <= 440) {
+        sidebarEl.style.width = `${savedWidth}px`;
+    }
+
+    function applyPanelState() {
+        sidebarEl.classList.toggle("collapsed", sidebarCollapsed);
+        if (sidebarResizer) sidebarResizer.classList.toggle("hidden", sidebarCollapsed);
+        topBarEl.classList.toggle("collapsed", topbarCollapsed);
+
+        if (btnExpandSidebar) {
+            btnExpandSidebar.classList.toggle("hidden", !sidebarCollapsed || topbarCollapsed);
+        }
+        if (floatingControls) {
+            floatingControls.classList.toggle("hidden", !topbarCollapsed);
+        }
+        if (btnFloatSidebar) {
+            btnFloatSidebar.classList.toggle("hidden", !(topbarCollapsed && sidebarCollapsed));
+        }
+        if (btnFloatTopbar) {
+            btnFloatTopbar.classList.toggle("hidden", !topbarCollapsed);
+        }
+    }
+
+    function toggleSidebar(forceState = null) {
+        sidebarCollapsed = forceState !== null ? Boolean(forceState) : !sidebarCollapsed;
+        localStorage.setItem("pai_sidebar_collapsed", sidebarCollapsed ? "1" : "0");
+        applyPanelState();
+    }
+
+    function toggleTopbar(forceState = null) {
+        topbarCollapsed = forceState !== null ? Boolean(forceState) : !topbarCollapsed;
+        localStorage.setItem("pai_topbar_collapsed", topbarCollapsed ? "1" : "0");
+        applyPanelState();
+    }
+
+    if (btnCollapseSidebar) btnCollapseSidebar.addEventListener("click", () => toggleSidebar(true));
+    if (btnExpandSidebar) btnExpandSidebar.addEventListener("click", () => toggleSidebar(false));
+    if (btnFloatSidebar) btnFloatSidebar.addEventListener("click", () => toggleSidebar(false));
+    if (btnCollapseTopbar) btnCollapseTopbar.addEventListener("click", () => toggleTopbar(true));
+    if (btnFloatTopbar) btnFloatTopbar.addEventListener("click", () => toggleTopbar(false));
+
+    // Phím tắt nhanh: Ctrl+B ẩn/hiện Sidebar, Ctrl+Shift+H ẩn/hiện Top Bar
+    document.addEventListener("keydown", (e) => {
+        if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "b") {
+            e.preventDefault();
+            toggleSidebar();
+        } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "h") {
+            e.preventDefault();
+            toggleTopbar();
+        }
+    });
+
+    // Kéo cạnh phải để mở rộng / thu hẹp độ rộng Sidebar
+    if (sidebarResizer) {
+        let isResizing = false;
+        sidebarResizer.addEventListener("mousedown", (e) => {
+            if (sidebarCollapsed) return;
+            isResizing = true;
+            sidebarEl.classList.add("resizing");
+            sidebarResizer.classList.add("active");
+            document.body.style.cursor = "col-resize";
+            e.preventDefault();
+        });
+
+        document.addEventListener("mousemove", (e) => {
+            if (!isResizing) return;
+            const nextWidth = Math.max(190, Math.min(440, e.clientX));
+            sidebarEl.style.width = `${nextWidth}px`;
+        });
+
+        document.addEventListener("mouseup", () => {
+            if (!isResizing) return;
+            isResizing = false;
+            sidebarEl.classList.remove("resizing");
+            sidebarResizer.classList.remove("active");
+            document.body.style.cursor = "";
+            const finalWidth = parseInt(sidebarEl.style.width || "260", 10);
+            if (!Number.isNaN(finalWidth)) {
+                localStorage.setItem("pai_sidebar_width", String(finalWidth));
+            }
+        });
+
+        sidebarResizer.addEventListener("dblclick", () => {
+            sidebarEl.style.width = "260px";
+            localStorage.setItem("pai_sidebar_width", "260");
+        });
+    }
+
+    applyPanelState();
+}
 
 function scheduleStatusPoll() {
     setTimeout(async () => {
