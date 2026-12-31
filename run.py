@@ -14,19 +14,37 @@ from services.vision_service import vision_service
 
 def is_port_in_use(port: int, host: str = "127.0.0.1") -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.15)
         return s.connect_ex((host, port)) == 0
 
 
-def start_backend_server():
-    config = uvicorn.Config(
-        "app.main:app",
-        host=settings.host,
-        port=settings.port,
-        log_level="warning",
-        access_log=False
-    )
-    server = uvicorn.Server(config)
-    server.run()
+def pick_available_port(preferred_port: int, host: str = "127.0.0.1") -> int:
+    """Ưu tiên cổng mặc định (8000); nếu đang bận thì tự chọn cổng trống kế tiếp."""
+    for candidate in range(preferred_port, preferred_port + 20):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind((host, candidate))
+                return candidate
+            except OSError:
+                continue
+    return preferred_port
+
+
+def start_backend_server(port: int, state: dict):
+    try:
+        config = uvicorn.Config(
+            "app.main:app",
+            host=settings.host,
+            port=port,
+            log_level="warning",
+            access_log=False
+        )
+        server = uvicorn.Server(config)
+        state["server"] = server
+        server.run()
+    except Exception as exc:
+        state["error"] = exc
+        logger.error(f"Backend server failed to start on port {port}: {exc}")
 
 
 def _get_logical_work_area(window=None):
@@ -258,15 +276,29 @@ def main():
 
     logger.info("Đang khởi động ứng dụng Windows Desktop Personal AI...")
 
-    server_thread = threading.Thread(target=start_backend_server, daemon=True)
+    active_port = pick_available_port(settings.port, settings.host)
+    if active_port != settings.port:
+        logger.warning(f"Cổng {settings.port} đang bận, tự động chuyển sang cổng {active_port}")
+
+    server_state: dict = {"server": None, "error": None}
+    server_thread = threading.Thread(
+        target=start_backend_server,
+        args=(active_port, server_state),
+        daemon=True,
+    )
     server_thread.start()
 
-    target_url = f"http://{settings.host}:{settings.port}"
-    for _ in range(30):
-        if is_port_in_use(settings.port, settings.host):
+    # Đợi chính xác tới khi uvicorn bind socket thành công (tối đa 30s), tránh mở WebView quá sớm
+    deadline = time.time() + 30.0
+    while time.time() < deadline:
+        srv = server_state.get("server")
+        if srv is not None and getattr(srv, "started", False):
             break
-        time.sleep(0.1)
+        if server_state.get("error") is not None:
+            break
+        time.sleep(0.05)
 
+    target_url = f"http://{settings.host}:{active_port}"
     bridge = DesktopBridge()
     window = webview.create_window(
         title="Personal AI - Trợ lý Cục bộ",
@@ -281,7 +313,12 @@ def main():
     bridge.attach(window)
     vision_service.register_window(window)
 
-    webview.start(gui="edgechromium", debug=debug_mode)
+    try:
+        webview.start(gui="edgechromium", debug=debug_mode)
+    finally:
+        srv = server_state.get("server")
+        if srv is not None:
+            srv.should_exit = True
 
 
 if __name__ == "__main__":

@@ -14,10 +14,11 @@ app = FastAPI(
     description="Local-first, 100% Offline Personal AI Assistant"
 )
 
-# Only allow localhost connections
+# Only allow localhost connections (any port on loopback)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:8000", "http://localhost:8000"],
+    allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
