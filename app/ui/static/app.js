@@ -1317,6 +1317,14 @@ function encodeWav16k(chunks, inputSampleRate) {
 // Vision Controls (Image Attach, Paste, Drop, Screen Capture)
 // =========================================
 function setupVisionControls() {
+    window.syncPinState = (pinned) => {
+        document.body.classList.toggle("compact-mode", Boolean(pinned));
+        if (btnPinWindow) {
+            btnPinWindow.classList.toggle("active", Boolean(pinned));
+            btnPinWindow.textContent = pinned ? "📌 Đang ghim" : "📌 Ghim";
+        }
+    };
+
     if (btnPinWindow) {
         const enablePinBtn = () => {
             if (window.pywebview && window.pywebview.api) {
@@ -1330,12 +1338,18 @@ function setupVisionControls() {
             if (!window.pywebview || !window.pywebview.api) return;
             try {
                 const res = await window.pywebview.api.toggle_compact_pin();
-                const pinned = !!(res && res.pinned);
-                document.body.classList.toggle("compact-mode", pinned);
-                btnPinWindow.classList.toggle("active", pinned);
-                btnPinWindow.textContent = pinned ? "📌 Đang ghim" : "📌 Ghim";
+                window.syncPinState(!!(res && res.pinned));
             } catch (err) {
                 console.warn("Toggle pin error:", err);
+            }
+        });
+
+        window.addEventListener("resize", () => {
+            if (document.body.classList.contains("compact-mode") && window.innerWidth > 680) {
+                window.syncPinState(false);
+                if (window.pywebview && window.pywebview.api && window.pywebview.api.unpin_if_compact) {
+                    window.pywebview.api.unpin_if_compact().catch(() => {});
+                }
             }
         });
     }

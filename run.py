@@ -87,9 +87,41 @@ class DesktopBridge:
         self.window = None
         self.is_compact = False
         self._saved_bounds = None
+        self._was_maximized = False
 
     def attach(self, window):
         self.window = window
+        try:
+            window.events.maximized += self._on_window_maximized
+        except Exception:
+            pass
+
+    def _get_hwnd(self):
+        try:
+            native = getattr(self.window, "native", None)
+            return native.Handle.ToInt32() if native is not None else None
+        except Exception:
+            return None
+
+    def _on_window_maximized(self):
+        """Nếu người dùng nhấn nút phóng to (□) khi đang Ghim, tự thoát chế độ ghim gọn."""
+        if self.is_compact:
+            self.is_compact = False
+            try:
+                self.window.on_top = False
+                self.window.evaluate_js("window.syncPinState && window.syncPinState(false)")
+            except Exception:
+                pass
+
+    def unpin_if_compact(self):
+        if not self.is_compact or self.window is None:
+            return {"pinned": False}
+        self.is_compact = False
+        try:
+            self.window.on_top = False
+        except Exception:
+            pass
+        return {"pinned": False}
 
     def toggle_compact_pin(self):
         if self.window is None:
@@ -98,18 +130,35 @@ class DesktopBridge:
         left, top, right, bottom = _get_logical_work_area(self.window)
         work_w = max(480, right - left)
         work_h = max(520, bottom - top)
+        hwnd = self._get_hwnd()
 
         self.is_compact = not self.is_compact
         if self.is_compact:
-            try:
-                self._saved_bounds = (
-                    int(self.window.x),
-                    int(self.window.y),
-                    int(self.window.width),
-                    int(self.window.height),
-                )
-            except Exception:
+            is_max = False
+            if sys.platform == "win32" and hwnd:
+                try:
+                    is_max = bool(ctypes.windll.user32.IsZoomed(hwnd))
+                except Exception:
+                    is_max = False
+            self._was_maximized = is_max
+
+            if is_max:
                 self._saved_bounds = None
+                try:
+                    self.window.restore()
+                    time.sleep(0.06)
+                except Exception:
+                    pass
+            else:
+                try:
+                    self._saved_bounds = (
+                        int(self.window.x),
+                        int(self.window.y),
+                        int(self.window.width),
+                        int(self.window.height),
+                    )
+                except Exception:
+                    self._saved_bounds = None
 
             w = min(430, max(380, work_w - 24))
             h = min(700, max(520, work_h - 24))
@@ -120,7 +169,13 @@ class DesktopBridge:
             self.window.move(target_x, target_y)
         else:
             self.window.on_top = False
-            if self._saved_bounds and self._saved_bounds[2] >= 500:
+            if self._was_maximized:
+                self._was_maximized = False
+                try:
+                    self.window.maximize()
+                except Exception:
+                    pass
+            elif self._saved_bounds and self._saved_bounds[2] >= 500:
                 sx, sy, sw, sh = self._saved_bounds
                 sw = min(sw, work_w - 16)
                 sh = min(sh, work_h - 16)
