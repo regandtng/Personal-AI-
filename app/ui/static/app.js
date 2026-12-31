@@ -1317,52 +1317,7 @@ function encodeWav16k(chunks, inputSampleRate) {
 // Vision Controls (Image Attach, Paste, Drop, Screen Capture)
 // =========================================
 function setupVisionControls() {
-    const btnMiniWidget = document.getElementById("btn-mini-widget");
-    const btnExpandMini = document.getElementById("btn-expand-mini");
-    const btnUnpinMini = document.getElementById("btn-unpin-mini");
-    let currentPinMode = "normal";
-
-    window.syncPinState = (stateOrBool) => {
-        const mode = typeof stateOrBool === "string"
-            ? stateOrBool
-            : (stateOrBool ? "pinned" : "normal");
-        currentPinMode = mode;
-        const isCompact = mode !== "normal";
-        const isMini = mode === "mini";
-
-        document.body.classList.toggle("compact-mode", isCompact);
-        document.body.classList.toggle("mini-widget-mode", isMini);
-        if (btnPinWindow) {
-            btnPinWindow.classList.toggle("active", isCompact);
-            btnPinWindow.textContent = isCompact ? "📌 Bỏ ghim" : "📌 Ghim";
-        }
-        if (btnMiniWidget) {
-            btnMiniWidget.classList.toggle("hidden", mode !== "pinned");
-        }
-        if (btnExpandMini) btnExpandMini.classList.toggle("hidden", !isMini);
-        if (btnUnpinMini) btnUnpinMini.classList.toggle("hidden", !isMini);
-    };
-
     if (btnPinWindow) {
-        let isPinBusy = false;
-        let resizeUnpinTimer = null;
-
-        const applyPinMode = async (mode) => {
-            if (!window.pywebview || !window.pywebview.api || isPinBusy) return;
-            isPinBusy = true;
-            try {
-                const fn = window.pywebview.api.set_pin_mode || window.pywebview.api.toggle_compact_pin;
-                const res = window.pywebview.api.set_pin_mode
-                    ? await window.pywebview.api.set_pin_mode(mode)
-                    : await window.pywebview.api.toggle_compact_pin();
-                window.syncPinState((res && res.mode) || (res && res.pinned ? "pinned" : "normal"));
-            } catch (err) {
-                console.warn("Pin mode error:", err);
-            } finally {
-                setTimeout(() => { isPinBusy = false; }, 120);
-            }
-        };
-
         const enablePinBtn = () => {
             if (window.pywebview && window.pywebview.api) {
                 btnPinWindow.classList.remove("hidden");
@@ -1371,48 +1326,25 @@ function setupVisionControls() {
         enablePinBtn();
         window.addEventListener("pywebviewready", enablePinBtn);
 
-        btnPinWindow.addEventListener("click", () => {
-            applyPinMode(currentPinMode === "normal" ? "pinned" : "normal");
-        });
-        if (btnMiniWidget) {
-            btnMiniWidget.addEventListener("click", () => applyPinMode("mini"));
-        }
-        if (btnExpandMini) {
-            btnExpandMini.addEventListener("click", () => applyPinMode("pinned"));
-        }
-        if (btnUnpinMini) {
-            btnUnpinMini.addEventListener("click", () => applyPinMode("normal"));
-        }
+        const toggleAlwaysOnTop = async () => {
+            if (!window.pywebview || !window.pywebview.api) return;
+            try {
+                const fn = window.pywebview.api.toggle_pin || window.pywebview.api.toggle_compact_pin;
+                const res = await fn();
+                const pinned = !!(res && res.pinned);
+                btnPinWindow.classList.toggle("active", pinned);
+                btnPinWindow.textContent = pinned ? "📌 Luôn nổi: Bật" : "📌 Luôn nổi: Tắt";
+            } catch (err) {
+                console.warn("Toggle pin error:", err);
+            }
+        };
 
-        // Gửi câu hỏi khi đang ở Mini-Bar -> tự mở lên khung Ghim để đọc phản hồi
-        if (chatForm) {
-            chatForm.addEventListener("submit", () => {
-                if (currentPinMode === "mini") {
-                    applyPinMode("pinned");
-                }
-            }, true);
-        }
+        btnPinWindow.addEventListener("click", toggleAlwaysOnTop);
 
-        // Phím tắt Ctrl+Shift+P bật/tắt Ghim nhanh
         document.addEventListener("keydown", (e) => {
             if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "p") {
                 e.preventDefault();
-                applyPinMode(currentPinMode === "normal" ? "pinned" : "normal");
-            }
-        });
-
-        window.addEventListener("resize", () => {
-            if (isPinBusy || currentPinMode === "normal") return;
-            if (window.innerWidth > 680) {
-                clearTimeout(resizeUnpinTimer);
-                resizeUnpinTimer = setTimeout(() => {
-                    if (!isPinBusy && currentPinMode !== "normal" && window.innerWidth > 680) {
-                        window.syncPinState("normal");
-                        if (window.pywebview && window.pywebview.api && window.pywebview.api.unpin_if_compact) {
-                            window.pywebview.api.unpin_if_compact().catch(() => {});
-                        }
-                    }
-                }, 80);
+                toggleAlwaysOnTop();
             }
         });
     }
