@@ -1047,6 +1047,67 @@ body {
     background: rgba(59, 130, 246, 0.22);
 }
 
+/* Responsive tự thích ứng khi cửa sổ nhỏ (khi Ghim hoặc tự kéo nhỏ bằng nút ❐ / cạnh cửa sổ) */
+@media (max-width: 720px) {
+    .sidebar,
+    .sidebar-resizer {
+        display: none !important;
+    }
+
+    #btn-expand-sidebar,
+    #resource-status,
+    #btn-unload,
+    .shortcut-hint {
+        display: none !important;
+    }
+
+    .top-bar {
+        padding: 6px 10px;
+        min-height: 44px;
+        gap: 6px;
+    }
+
+    .status-pill {
+        font-size: 10.5px;
+        padding: 2px 7px;
+    }
+
+    .model-control-group {
+        flex-wrap: wrap;
+        gap: 5px;
+    }
+
+    .select-dropdown {
+        max-width: 105px;
+        font-size: 11px;
+        padding: 3px 6px;
+    }
+
+    .top-bar .btn {
+        font-size: 11px;
+        padding: 4px 7px;
+    }
+
+    .chat-messages {
+        padding: 12px 10px;
+    }
+
+    .chat-input-area {
+        padding: 8px 10px 10px 10px;
+    }
+}
+
+@media (max-width: 480px) {
+    #ollama-status {
+        display: none !important;
+    }
+
+    .model-control-group {
+        width: 100%;
+        justify-content: space-between;
+    }
+}
+
 /* =========================================
    History Search, Rename, Load More & Stop Stream
    ========================================= */

@@ -1333,7 +1333,7 @@ function setupVisionControls() {
                 const res = await fn();
                 const pinned = !!(res && res.pinned);
                 btnPinWindow.classList.toggle("active", pinned);
-                btnPinWindow.textContent = pinned ? "📌 Luôn nổi: Bật" : "📌 Luôn nổi: Tắt";
+                btnPinWindow.textContent = pinned ? "📌 Đang ghim" : "📌 Ghim";
             } catch (err) {
                 console.warn("Toggle pin error:", err);
             }
