@@ -21,7 +21,8 @@ class EntityResolver:
     # Đại từ chỉ định cần giải quyết
     PRONOUNS = {
         "nó", "cái đó", "món đó", "chuyện đó", "đó", "này",
-        "cái này", "món này", "chuyện này", "vật đó", "vật này"
+        "cái này", "món này", "chuyện này", "vật đó", "vật này",
+        "con máy đó", "chiếc máy đó", "máy đó", "máy lúc nãy", "dự án đó", "dự án này"
     }
 
     # Từ khóa tín hiệu yêu cầu cộng dồn / tính tổng
@@ -36,11 +37,12 @@ class EntityResolver:
     def resolve_pronouns(
         self,
         user_message: str,
-        history: List[Dict[str, Any]]
+        history: List[Dict[str, Any]],
+        project_id: Optional[str] = None,
     ) -> Tuple[str, List[Dict[str, str]]]:
         """
         Thay thế các đại từ trong user_message bằng thực thể cụ thể
-        được trích từ history gần nhất.
+        được trích từ history gần nhất hoặc từ EntityGraph dài hạn.
 
         Trả về:
         - resolved_message: câu hỏi đã được thay thế đại từ (hoặc gốc nếu không thay được)
@@ -49,8 +51,24 @@ class EntityResolver:
         resolved = user_message
         resolutions: List[Dict[str, str]] = []
 
-        # Quét ngược từ tin nhắn assistant gần nhất để tìm danh từ thực thể
+        # Ưu tiên 1: thực thể từ working history gần nhất (giữ tương thích Gate F & C)
         last_entity = self._find_last_entity(history)
+        graph_context_note = "Đã giải quyết từ đại từ trong câu hỏi trước"
+
+        # Ưu tiên 2: Nếu working history không có hoặc câu nhắc rõ thực thể dài hạn trong EntityGraph
+        from memory.entity_graph import entity_graph
+        matched_entities = entity_graph.find_matching_entities(user_message, project_id=project_id, limit=2)
+        if not last_entity:
+            if matched_entities:
+                ent = matched_entities[0]
+                last_entity = ent["name"]
+                graph_context_note = "Liên kết từ Entity Graph theo ngữ nghĩa"
+            else:
+                hinted = entity_graph.get_recent_entity_by_hint(user_message, project_id=project_id)
+                if hinted:
+                    last_entity = hinted["name"]
+                    graph_context_note = f"Thực thể '{hinted['entity_type']}' gần nhất trong Entity Graph"
+
         if not last_entity:
             return resolved, resolutions
 
@@ -67,10 +85,22 @@ class EntityResolver:
                     resolved,
                     flags=re.IGNORECASE
                 )
+                lowered = resolved.lower()
                 resolutions.append({
                     "pronoun": pronoun,
                     "referent": last_entity,
-                    "context": "Đã giải quyết từ đại từ trong câu hỏi trước"
+                    "context": graph_context_note,
+                })
+                found_any = True
+
+        # Trường hợp cụm tham chiếu không dùng đại từ chuẩn như "con máy Asus hôm trước"
+        if not found_any and matched_entities:
+            ent = matched_entities[0]
+            if ent["name"].lower() not in user_message.lower():
+                resolutions.append({
+                    "pronoun": user_message.strip(),
+                    "referent": ent["name"],
+                    "context": "Khớp thực thể ngữ nghĩa từ Entity Graph",
                 })
                 found_any = True
 

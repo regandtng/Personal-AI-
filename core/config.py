@@ -52,4 +52,11 @@ class Settings:
         self.context_enable_tool_router = ctx.get("enable_tool_router", True)
         self.context_calculator_enabled = ctx.get("calculator_enabled", True)
 
+        # Agentic Memory settings
+        mem = data.get("memory", {})
+        self.memory_embedding_model = mem.get("embedding_model", "")
+        self.memory_semantic_dim = int(mem.get("semantic_dim", 384))
+        self.memory_auto_reflect = bool(mem.get("auto_reflect", True))
+        self.memory_min_relevance_score = float(mem.get("min_relevance_score", 0.08))
+
 settings = Settings()

@@ -40,13 +40,18 @@ PersonalAI/
 ├── database/
 │   └── sqlite_db.py             # SQLite lưu sessions, messages, memories
 ├── memory/
-│   ├── memory_manager.py        # CRUD & trích xuất ký ức dài hạn
+│   ├── memory_manager.py        # CRUD & trích xuất ký ức phân tầng
+│   ├── semantic_store.py        # Vector lai NumPy + concept đồng nghĩa (Semantic Memory)
+│   ├── entity_graph.py          # Đồ thị Thực thể & Quan hệ (Entity & Relationship Memory)
+│   ├── episodic_store.py        # Bộ nhớ Sự kiện theo thời gian (Episodic Memory)
+│   ├── memory_hierarchy.py      # Phân tầng Working/Short/Project/Long-term Memory
+│   ├── memory_reflector.py      # Tự phản tư, phát hiện mâu thuẫn & gộp trùng lặp
 │   ├── context_manager.py       # Điều phối pipeline ngữ cảnh
-│   ├── context_retriever.py     # Truy xuất history + memory + entity
-│   ├── context_selector.py      # Chọn lọc lịch sử và ký ức liên quan
+│   ├── context_retriever.py     # Truy xuất thông minh đa tầng + đồ thị + sự kiện
+│   ├── context_selector.py      # Chấm điểm đa tiêu chí (Semantic/FTS5/Entity/Recency)
 │   ├── context_summarizer.py    # Tóm tắt hội thoại dài
 │   ├── context_builder.py       # Xây dựng prompt cuối cùng
-│   ├── entity_resolver.py       # Nhận diện thực thể tham chiếu và trích số
+│   ├── entity_resolver.py       # Giải quyết đại từ & trích số
 │   └── tool_router.py           # Calculator cộng dồn an toàn
 ├── services/
 │   ├── voice_service.py         # STT (Whisper) & TTS (Piper) 100% offline
@@ -62,7 +67,8 @@ PersonalAI/
 │   ├── test_exit_gate.py
 │   ├── test_voice.py
 │   ├── test_vision.py
-│   └── test_optimizations.py
+│   ├── test_optimizations.py
+│   └── test_agentic_memory.py
 ├── bin/                         # (Local, gitignored) Binary Piper Windows
 ├── models/                      # (Local, gitignored) Model Whisper & Piper
 ├── requirements.txt
@@ -107,4 +113,5 @@ python tests/test_exit_gate.py
 python tests/test_voice.py
 python tests/test_vision.py
 python tests/test_optimizations.py
+python tests/test_agentic_memory.py
 ```

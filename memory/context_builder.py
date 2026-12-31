@@ -31,29 +31,42 @@ class ContextBuilder:
         resolutions: Optional[List[Dict[str, str]]] = None,
         aggregation_note: Optional[str] = None,
         numbers: Optional[List[Any]] = None,
+        graph_context: Optional[str] = None,
+        episodic_context: Optional[str] = None,
+        project_id: Optional[str] = None,
     ) -> List[Dict[str, str]]:
         """
         Xây dựng danh sách messages cuối cùng.
-
-        Tham số:
-        - new_user_message: câu hỏi gốc (sau khi đã giải quyết đại từ nếu có)
-        - history: lịch sử đã chọn (có thể đã tóm tắt)
-        - memory_context: chuỗi ký ức dài hạn đã định dạng
-        - resolutions: danh sách đại từ đã giải quyết
-        - aggregation_note: ghi chú yêu cầu cộng dồn (nếu có)
-        - numbers: danh sách con số đã trích xuất (dùng cho calculator)
         """
         messages: List[Dict[str, str]] = []
 
         # 1. System message
         full_system = settings.system_prompt
 
-        # Thêm block ký ức dài hạn
+        if project_id and project_id not in ("default", "global"):
+            full_system += f"\n\n[DỰ ÁN ĐANG THẢO LUẬN]: {project_id}"
+
+        # Thêm block ký ức phân cấp (Dài hạn / Dự án / Ngắn hạn)
         if memory_context:
             full_system += (
                 f"\n\n[KÝ ỨC DÀI HẠN VỀ NGƯỜI DÙNG & DỰ ÁN]:\n"
                 f"{memory_context}\n"
                 "-> Hãy áp dụng thông tin trên để xưng hô và cá nhân hóa phản hồi."
+            )
+
+        # Thêm đồ thị Thực thể & Quan hệ
+        if graph_context:
+            full_system += (
+                f"\n\n[THỰC THỂ & QUAN HỆ LIÊN QUAN]:\n"
+                f"{graph_context}\n"
+                "-> Dùng thông tin quan hệ trên để liên kết chính xác đối tượng người dùng đang nhắc tới."
+            )
+
+        # Thêm Bộ nhớ Sự kiện theo thời gian (Episodic Memory)
+        if episodic_context:
+            full_system += (
+                f"\n\n[SỰ KIỆN & TIẾN ĐỘ GẦN ĐÂY]:\n"
+                f"{episodic_context}"
             )
 
         # Thêm ghi chú giải quyết đại từ (dạng gợi ý, không ép nếu câu hỏi đã có chủ ngữ rõ)

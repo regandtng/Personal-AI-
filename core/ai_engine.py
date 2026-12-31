@@ -6,6 +6,8 @@ from core.ollama_client import ollama_client
 from core.config import settings
 from database.sqlite_db import db
 from memory.memory_manager import memory_manager
+from memory.memory_hierarchy import memory_hierarchy
+from memory.memory_reflector import memory_reflector
 from memory.context_manager import context_manager
 from services.resource_manager import resource_manager
 from services.vision_service import vision_service
@@ -14,6 +16,21 @@ from services.logger import logger
 class AIEngine:
     def __init__(self):
         self.default_model = settings.default_model
+        self._bg_tasks: set[asyncio.Task] = set()
+
+    def _schedule_bg(self, coro):
+        task = asyncio.create_task(coro)
+        self._bg_tasks.add(task)
+
+        def _done(t: asyncio.Task):
+            self._bg_tasks.discard(t)
+            if t.cancelled():
+                return
+            exc = t.exception()
+            if exc:
+                logger.debug(f"Background reflection task error: {exc}")
+
+        task.add_done_callback(_done)
 
     async def generate_response_stream(
         self,
@@ -87,8 +104,10 @@ class AIEngine:
             images_json=images_json
         )
 
-        # 4. Extract and save new long-term memory from this message (if any)
-        extracted_mem = memory_manager.extract_from_user_message(effective_message)
+        # 4. Extract and save new explicit long-term memory from this message (if any)
+        session_project_id = memory_hierarchy.resolve_session_project(session_id)
+        mem_scope_proj = "global" if session_project_id == "default" else session_project_id
+        extracted_mem = memory_manager.extract_from_user_message(effective_message, project_id=mem_scope_proj)
         if extracted_mem:
             yield {
                 "type": "memory_saved",
@@ -213,6 +232,17 @@ class AIEngine:
                 tokens_out=tokens_out,
                 duration_ms=duration_ms
             )
+
+            # 8. Memory Reflection chạy nền tự động sau lượt chat (không chặn stream)
+            if getattr(settings, "memory_auto_reflect", True):
+                self._schedule_bg(
+                    memory_reflector.reflect_turn_async(
+                        session_id=session_id,
+                        user_message=effective_message,
+                        assistant_reply=full_assistant_reply,
+                        already_extracted_content=extracted_mem["content"] if extracted_mem else None,
+                    )
+                )
 
             # Send completion stats
             yield {

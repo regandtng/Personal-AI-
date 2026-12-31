@@ -44,3 +44,12 @@ max_memory_items = 6
 enable_tool_router = true
 # Bật/tắt calculator tool
 calculator_enabled = true
+
+[memory]
+# Để trống để dùng Semantic Vector NumPy + SQLite FTS5 (0 MB RAM thêm).
+# Có thể điền tên model Ollama nhẹ nếu muốn (vd: "nomic-embed-text")
+embedding_model = ""
+semantic_dim = 384
+# Tự động phản tư, phát hiện mâu thuẫn & củng cố bộ nhớ sau mỗi lượt chat
+auto_reflect = true
+min_relevance_score = 0.08

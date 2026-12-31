@@ -82,35 +82,105 @@ class ContextSelector:
         self,
         memories: List[Dict[str, Any]],
         query: str,
-        max_items: Optional[int] = None
+        max_items: Optional[int] = None,
+        fts_ids: Optional[Dict[int, float]] = None,
+        entity_terms: Optional[List[str]] = None,
+        session_project_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Lọc và sắp xếp memories theo mức độ khớp với query.
-        Ưu tiên user_profile trước, sau đó preference/project/fact.
+        Intelligent Retrieval: xếp hạng đa tiêu chí kết hợp:
+        - Độ tương đồng ngữ nghĩa (Semantic Vector)
+        - SQLite FTS5 BM25 / từ khóa chính xác
+        - Khớp thực thể trong Entity Graph
+        - Độ mới (Recency decay) & Độ tin cậy (Confidence)
+        - Độ khớp Project Memory
         """
         if not memories:
             return []
 
+        import math
+        from datetime import datetime, timezone
+        from memory.semantic_store import semantic_store
+
         limit = max_items or self.max_memory_items
         query_words = self._extract_keywords(query)
+        q_vec = semantic_store.encode_local(query)
+        fts_map = fts_ids or {}
+        ent_terms = [t.lower() for t in (entity_terms or []) if t]
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        scope_proj = (session_project_id or "default").strip() or "default"
 
-        def score(mem: Dict[str, Any]) -> int:
-            content = (mem.get("content", "") + " " + mem.get("keywords", "")).lower()
-            base = 0
-            if mem.get("category") == "user_profile":
-                base += 10
-            elif mem.get("category") == "preference":
-                base += 5
+        def score(mem: Dict[str, Any]) -> float:
+            if mem.get("status", "active") != "active":
+                return -10.0
+
+            content = mem.get("content", "")
+            keywords = mem.get("keywords", "")
+            combined_lower = f"{content} {keywords}".lower()
+
+            # 1. Semantic similarity (0..1)
+            blob = mem.get("embedding")
+            dim = int(mem.get("embedding_dim") or 0)
+            m_vec = semantic_store.deserialize(blob, dim) if blob else None
+            if m_vec is None or m_vec.shape != q_vec.shape:
+                m_vec = semantic_store.encode_local(f"{content} {keywords}".strip())
+            sem_score = semantic_store.cosine_similarity(q_vec, m_vec)
+
+            # 2. FTS5 / exact keyword overlap (0..1)
+            mem_id = mem.get("id")
+            fts_score = fts_map.get(mem_id, 0.0) if mem_id is not None else 0.0
             if query_words:
-                base += sum(2 for w in query_words if w in content)
-            return base
+                kw_hits = sum(1 for w in query_words if w in combined_lower)
+                kw_ratio = min(1.0, kw_hits / max(1, min(len(query_words), 3)))
+            else:
+                kw_ratio = 0.0
+            lexical_score = max(fts_score, kw_ratio)
+
+            # 3. Entity graph hit (0..1)
+            entity_score = 1.0 if (ent_terms and any(t in combined_lower for t in ent_terms)) else 0.0
+
+            # 4. Recency decay (0..1)
+            recency_score = 0.7
+            ts_str = str(mem.get("updated_at") or mem.get("created_at") or "")[:19]
+            if ts_str:
+                try:
+                    dt = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S")
+                    age_days = max(0.0, (now - dt).total_seconds() / 86400.0)
+                    recency_score = math.exp(-age_days / 30.0)
+                except Exception:
+                    pass
+
+            # 5. Confidence & Category/Project priority
+            conf = float(mem.get("confidence", 0.85))
+            total = (
+                0.40 * sem_score
+                + 0.22 * lexical_score
+                + 0.16 * entity_score
+                + 0.12 * recency_score
+                + 0.10 * conf
+            )
+
+            # Ưu tiên user_profile cốt lõi và dự án khớp scope
+            if mem.get("category") == "user_profile":
+                total += 0.18
+            elif mem.get("category") == "preference" and (sem_score > 0.12 or lexical_score > 0):
+                total += 0.08
+            if scope_proj not in ("default", "global") and mem.get("project_id") == scope_proj:
+                total += 0.15
+
+            return total
 
         scored = sorted(memories, key=score, reverse=True)
         selected = scored[:limit]
+        # Loại bỏ các trường binary nội bộ khỏi object trả về
+        clean_selected = [
+            {k: v for k, v in m.items() if k not in ("embedding",)}
+            for m in selected
+        ]
         logger.debug(
-            f"[ContextSelector] Memories selected: {len(selected)}/{len(memories)}"
+            f"[ContextSelector] Intelligent retrieval selected: {len(clean_selected)}/{len(memories)}"
         )
-        return selected
+        return clean_selected
 
     def estimate_tokens(self, text: str) -> int:
         """

@@ -45,8 +45,15 @@
             <div id="view-memories" class="tab-view">
                 <div class="memory-container">
                     <div class="memory-header-row">
-                        <span class="section-title">Ký ức dài hạn</span>
+                        <span class="section-title">Bộ nhớ thông minh</span>
                         <button id="btn-add-memory" class="btn-icon-add" title="Thêm ký ức thủ công">+</button>
+                    </div>
+                    <div id="memory-subtabs" class="memory-subtabs">
+                        <button class="mem-filter-btn active" data-filter="all">Tất cả</button>
+                        <button class="mem-filter-btn" data-filter="project">Dự án</button>
+                        <button class="mem-filter-btn" data-filter="entities">Thực thể</button>
+                        <button class="mem-filter-btn" data-filter="episodes">Sự kiện</button>
+                        <button class="mem-filter-btn" data-filter="reflection">Phản tư</button>
                     </div>
                     <div id="memory-list" class="memory-list"></div>
                 </div>

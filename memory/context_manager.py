@@ -14,6 +14,9 @@ from memory.context_retriever import context_retriever
 from memory.context_selector import selector
 from memory.context_summarizer import summarizer
 from memory.context_builder import builder
+from memory.entity_graph import entity_graph
+from memory.episodic_store import episodic_store
+from memory.memory_hierarchy import memory_hierarchy
 from memory.tool_router import tool_router
 from services.logger import logger
 
@@ -57,9 +60,12 @@ class ContextManager:
             exclude_message_id=exclude_message_id,
         )
 
+        project_id = ctx.get("project_id", "default")
         history = ctx["history"]
         raw_history = ctx["raw_history"]
         memories = ctx["memories"]
+        graph_entities = ctx.get("graph_entities", [])
+        episodes = ctx.get("episodes", [])
         resolved_message = ctx["resolved_message"]
         resolutions = ctx["resolutions"]
         aggregation_needed = ctx["aggregation_needed"]
@@ -70,11 +76,15 @@ class ContextManager:
             history = summarizer.summarize(history)
             logger.debug("[ContextManager] Applied history summarization")
 
-        # 3. Định dạng memory thành chuỗi context & tính ngân sách token còn lại cho history
+        # 3. Định dạng các tầng memory thành chuỗi context & tính ngân sách token còn lại cho history
         memory_context = self._format_memory_context(memories)
+        graph_context = entity_graph.format_graph_context(graph_entities)
+        episodic_context = episodic_store.format_episodes_context(episodes)
         reserved_tokens = (
             selector.estimate_tokens(settings.system_prompt)
             + selector.estimate_tokens(memory_context or "")
+            + selector.estimate_tokens(graph_context or "")
+            + selector.estimate_tokens(episodic_context or "")
             + selector.estimate_tokens(user_message)
             + 512  # Dành sẵn headroom cho output và system notes
         )
@@ -95,7 +105,7 @@ class ContextManager:
         if tool_result and tool_result.get("tool") == "calculator":
             aggregation_note = f"{aggregation_needed or 'tính toán'} → kết quả: {tool_result['output']}"
 
-        # 5. Xây dựng prompt cuối cùng (luôn giữ nguyên câu hỏi gốc của người dùng để tránh làm méo nghĩa)
+        # 5. Xây dựng prompt cuối cùng
         messages = builder.build(
             new_user_message=user_message,
             history=history,
@@ -103,12 +113,18 @@ class ContextManager:
             resolutions=resolutions,
             aggregation_note=aggregation_note,
             numbers=numbers_found,
+            graph_context=graph_context or None,
+            episodic_context=episodic_context or None,
+            project_id=project_id,
         )
 
         return {
+            "project_id": project_id,
             "messages": messages,
             "resolved_message": resolved_message,
             "memories": memories,
+            "graph_entities": graph_entities,
+            "episodes": episodes,
             "resolutions": resolutions,
             "tool_result": tool_result,
             "aggregation_note": aggregation_note,
@@ -121,7 +137,7 @@ class ContextManager:
         memories: List[Dict[str, Any]]
     ) -> Optional[str]:
         """
-        Định dạng danh sách memory thành chuỗi block cho system prompt.
+        Định dạng danh sách memory phân tầng thành chuỗi block cho system prompt.
         """
         if not memories:
             return None
@@ -129,8 +145,11 @@ class ContextManager:
         lines: List[str] = []
         for mem in memories:
             category = mem.get("category", "fact")
+            tier = mem.get("tier")
+            tier_tag = memory_hierarchy.TIER_LABELS.get(tier, "") if tier else ""
             content = mem.get("content", "")
-            lines.append(f"• [{category}] {content}")
+            prefix = f"[{tier_tag}/{category}]" if tier_tag else f"[{category}]"
+            lines.append(f"• {prefix} {content}")
 
         return "\n".join(lines)
 
@@ -141,10 +160,13 @@ class ContextManager:
         messages = context.get("messages", [])
         total_chars = sum(len(m.get("content", "")) for m in messages)
         return {
+            "project_id": context.get("project_id", "default"),
             "message_count": len(messages),
             "estimated_chars": total_chars,
             "estimated_tokens": max(1, total_chars // 4),
             "memory_count": len(context.get("memories", [])),
+            "entity_count": len(context.get("graph_entities", [])),
+            "episode_count": len(context.get("episodes", [])),
             "resolution_count": len(context.get("resolutions", [])),
             "tool_used": context.get("tool_result") is not None,
         }

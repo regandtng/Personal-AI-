@@ -32,10 +32,10 @@ class Orchestrator:
     async def get_available_models(self) -> List[Dict[str, Any]]:
         return await ollama_client.list_models()
 
-    def create_new_session(self, title: str | None = None) -> Dict[str, Any]:
+    def create_new_session(self, title: str | None = None, project_id: str = "default") -> Dict[str, Any]:
         session_id = str(uuid.uuid4())
         session_title = title or "Cuộc trò chuyện mới"
-        return db.create_session(session_id, session_title)
+        return db.create_session(session_id, session_title, project_id=project_id or "default")
 
     def list_sessions(self, query: str | None = None) -> List[Dict[str, Any]]:
         return db.list_sessions(query=query)
@@ -44,6 +44,9 @@ class Orchestrator:
         clean_title = " ".join((title or "").split()).strip()
         if clean_title:
             db.update_session_title(session_id, clean_title[:80])
+
+    def set_session_project(self, session_id: str, project_id: str):
+        db.update_session_project(session_id, project_id)
 
     def get_session_messages(
         self,

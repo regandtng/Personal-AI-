@@ -29,9 +29,11 @@ class CaptureScreenRequest(BaseModel):
 
 class NewSessionRequest(BaseModel):
     title: Optional[str] = None
+    project_id: Optional[str] = "default"
 
 class RenameSessionRequest(BaseModel):
-    title: str
+    title: Optional[str] = None
+    project_id: Optional[str] = None
 
 class UnloadModelRequest(BaseModel):
     model_name: str
@@ -40,6 +42,8 @@ class AddMemoryRequest(BaseModel):
     category: str
     content: str
     keywords: Optional[str] = ""
+    tier: Optional[str] = None
+    project_id: Optional[str] = "global"
 
 class TTSRequest(BaseModel):
     text: str
@@ -76,15 +80,26 @@ def list_sessions(q: Optional[str] = None):
 
 @router.post("/sessions")
 def create_session(req: NewSessionRequest):
-    new_sess = orchestrator.create_new_session(req.title)
+    new_sess = orchestrator.create_new_session(req.title, project_id=req.project_id or "default")
     return new_sess
 
 @router.patch("/sessions/{session_id}")
 def rename_session(session_id: str, req: RenameSessionRequest):
-    if not req.title.strip():
-        raise HTTPException(status_code=400, detail="Tên hội thoại không được để trống")
-    orchestrator.rename_session(session_id, req.title)
-    return {"success": True, "title": req.title.strip()[:80]}
+    if req.title is not None:
+        if not req.title.strip():
+            raise HTTPException(status_code=400, detail="Tên hội thoại không được để trống")
+        orchestrator.rename_session(session_id, req.title)
+    if req.project_id is not None:
+        orchestrator.set_session_project(session_id, req.project_id)
+    if req.title is None and req.project_id is None:
+        raise HTTPException(status_code=400, detail="Cần cung cấp title hoặc project_id")
+    sess = orchestrator.list_sessions()
+    updated = next((s for s in sess if s["id"] == session_id), None)
+    return {
+        "success": True,
+        "title": (req.title.strip()[:80] if req.title else (updated or {}).get("title")),
+        "project_id": (updated or {}).get("project_id", req.project_id or "default"),
+    }
 
 @router.get("/sessions/{session_id}/messages")
 def get_session_messages(session_id: str, limit: int = 100, before_id: Optional[int] = None):
@@ -102,15 +117,56 @@ def delete_session(session_id: str):
 
 # --- Memory API Endpoints ---
 @router.get("/memories")
-def get_memories(category: Optional[str] = None):
+def get_memories(
+    category: Optional[str] = None,
+    tier: Optional[str] = None,
+    project_id: Optional[str] = None,
+    include_inactive: bool = False,
+):
     from memory.memory_manager import memory_manager
-    memories = memory_manager.list_all_memories(category)
+    memories = memory_manager.list_all_memories(
+        category=category,
+        tier=tier,
+        project_id=project_id,
+        include_inactive=include_inactive,
+    )
     return {"memories": memories}
+
+@router.get("/memory/overview")
+def get_memory_overview(project_id: Optional[str] = None):
+    from database.sqlite_db import db
+    from memory.memory_manager import memory_manager
+    memories = memory_manager.list_all_memories(project_id=project_id)
+    entities = db.list_entities(project_id=project_id, limit=80)
+    relations = db.list_entity_relations(limit=120)
+    episodes = db.list_episodes(project_id=project_id, limit=50)
+    reflection_logs = db.list_reflection_logs(limit=40)
+    return {
+        "memories": memories,
+        "entities": entities,
+        "relations": relations,
+        "episodes": episodes,
+        "reflection_logs": reflection_logs,
+    }
+
+@router.post("/memory/undo/{log_id}")
+def undo_memory_reflection(log_id: int):
+    from database.sqlite_db import db
+    ok = db.undo_reflection_log(log_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Không thể hoàn tác mục phản tư này")
+    return {"success": True}
 
 @router.post("/memories")
 def create_memory(req: AddMemoryRequest):
     from memory.memory_manager import memory_manager
-    mem_id = memory_manager.add_memory(req.category, req.content, req.keywords or "")
+    mem_id = memory_manager.add_memory(
+        req.category,
+        req.content,
+        req.keywords or "",
+        tier=req.tier,
+        project_id=req.project_id or "global",
+    )
     return {"id": mem_id, "success": True}
 
 @router.delete("/memories/{memory_id}")

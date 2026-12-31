@@ -102,6 +102,8 @@ function setupSessionSearch() {
     });
 }
 
+let activeMemoryFilter = "all";
+
 // Setup Tab Switching (Chats vs Memories)
 function setupSidebarTabs() {
     tabChats.addEventListener("click", () => {
@@ -118,6 +120,17 @@ function setupSidebarTabs() {
         viewSessions.classList.remove("active");
         loadMemories();
     });
+
+    const subtabsEl = document.getElementById("memory-subtabs");
+    if (subtabsEl) {
+        subtabsEl.querySelectorAll(".mem-filter-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                activeMemoryFilter = btn.dataset.filter || "all";
+                subtabsEl.querySelectorAll(".mem-filter-btn").forEach(b => b.classList.toggle("active", b === btn));
+                loadMemories();
+            });
+        });
+    }
 
     btnAddMemory.addEventListener("click", async () => {
         const text = prompt("Nhập thông tin bạn muốn Personal AI ghi nhớ lâu dài:\n(Ví dụ: Tôi thích lập trình Python)");
@@ -136,42 +149,189 @@ function setupSidebarTabs() {
     });
 }
 
-// Load and Render Memories
+// Load and Render Hierarchical / Semantic / Entity / Episodic / Reflection Memories
 async function loadMemories() {
     try {
-        const res = await fetch("/api/memories");
+        const res = await fetch("/api/memory/overview");
         const data = await res.json();
-        memCountEl.textContent = data.memories ? data.memories.length : 0;
+        const memories = data.memories || [];
+        const entities = data.entities || [];
+        const relations = data.relations || [];
+        const episodes = data.episodes || [];
+        const logs = data.reflection_logs || [];
+
+        memCountEl.textContent = memories.length;
         memoryListEl.innerHTML = "";
 
-        if (data.memories && data.memories.length > 0) {
-            data.memories.forEach(m => {
+        const catLabels = {
+            user_profile: "Hồ sơ",
+            preference: "Sở thích",
+            project: "Dự án",
+            fact: "Ghi chú"
+        };
+        const tierLabels = {
+            working: "Tức thời",
+            short_term: "Ngắn hạn",
+            project: "Dự án",
+            long_term: "Dài hạn"
+        };
+
+        if (activeMemoryFilter === "entities") {
+            if (entities.length === 0) {
+                memoryListEl.innerHTML = `<div style="font-size: 11.5px; color: var(--text-muted); text-align: center; padding: 24px 8px;">Chưa trích xuất được thực thể nào.</div>`;
+                return;
+            }
+            entities.forEach(ent => {
+                const card = document.createElement("div");
+                card.className = "memory-card";
+                const rels = relations.filter(r => r.subject_id === ent.id || r.object_id === ent.id);
+
+                const topRow = document.createElement("div");
+                topRow.className = "memory-top-row";
+                const badge = document.createElement("span");
+                badge.className = "memory-badge project";
+                badge.textContent = `${ent.entity_type} · ×${ent.mention_count || 1}`;
+                topRow.appendChild(badge);
+                card.appendChild(topRow);
+
+                const textEl = document.createElement("div");
+                textEl.className = "memory-content-text";
+                textEl.textContent = ent.name;
+                card.appendChild(textEl);
+
+                if (rels.length > 0) {
+                    const tags = document.createElement("div");
+                    tags.className = "memory-meta-tags";
+                    rels.slice(0, 4).forEach(r => {
+                        const pill = document.createElement("span");
+                        pill.className = "mem-pill";
+                        pill.textContent = r.subject_id === ent.id
+                            ? `${r.relation} → ${r.object_name}`
+                            : `${r.subject_name} → ${r.relation}`;
+                        tags.appendChild(pill);
+                    });
+                    card.appendChild(tags);
+                }
+                memoryListEl.appendChild(card);
+            });
+            return;
+        }
+
+        if (activeMemoryFilter === "episodes") {
+            if (episodes.length === 0) {
+                memoryListEl.innerHTML = `<div style="font-size: 11.5px; color: var(--text-muted); text-align: center; padding: 24px 8px;">Chưa có sự kiện nào được ghi nhận.</div>`;
+                return;
+            }
+            const epLabels = { milestone: "Cột mốc", issue: "Sự cố/Lỗi", decision: "Quyết định", task_progress: "Đang làm" };
+            episodes.forEach(ep => {
+                const card = document.createElement("div");
+                card.className = "memory-card";
+                const topRow = document.createElement("div");
+                topRow.className = "memory-top-row";
+                const badge = document.createElement("span");
+                badge.className = "memory-badge preference";
+                badge.textContent = `${epLabels[ep.event_type] || ep.event_type} · ${String(ep.occurred_at || "").slice(0, 16)}`;
+                topRow.appendChild(badge);
+                card.appendChild(topRow);
+
+                const textEl = document.createElement("div");
+                textEl.className = "memory-content-text";
+                textEl.textContent = ep.summary;
+                card.appendChild(textEl);
+                memoryListEl.appendChild(card);
+            });
+            return;
+        }
+
+        if (activeMemoryFilter === "reflection") {
+            if (logs.length === 0) {
+                memoryListEl.innerHTML = `<div style="font-size: 11.5px; color: var(--text-muted); text-align: center; padding: 24px 8px;">Chưa có nhật ký tự phản tư nào.</div>`;
+                return;
+            }
+            logs.forEach(lg => {
+                const card = document.createElement("div");
+                card.className = "memory-card";
+                const topRow = document.createElement("div");
+                topRow.className = "memory-top-row";
+                const badge = document.createElement("span");
+                badge.className = "memory-badge fact";
+                badge.textContent = `${lg.action_type} · ${String(lg.created_at || "").slice(0, 16)}`;
+                topRow.appendChild(badge);
+
+                if (lg.action_type === "superseded" || lg.action_type === "added") {
+                    const undoBtn = document.createElement("button");
+                    undoBtn.className = "btn-undo-reflect";
+                    undoBtn.textContent = "Hoàn tác";
+                    undoBtn.addEventListener("click", async () => {
+                        await fetch(`/api/memory/undo/${lg.id}`, { method: "POST" });
+                        await loadMemories();
+                    });
+                    topRow.appendChild(undoBtn);
+                }
+                card.appendChild(topRow);
+
+                const textEl = document.createElement("div");
+                textEl.className = "memory-content-text";
+                textEl.textContent = lg.summary;
+                card.appendChild(textEl);
+                memoryListEl.appendChild(card);
+            });
+            return;
+        }
+
+        const filteredMems = activeMemoryFilter === "project"
+            ? memories.filter(m => m.tier === "project" || m.category === "project" || (m.project_id && m.project_id !== "global"))
+            : memories;
+
+        if (filteredMems.length > 0) {
+            filteredMems.forEach(m => {
                 const card = document.createElement("div");
                 card.className = "memory-card";
 
-                const catLabels = {
-                    user_profile: "Hồ sơ",
-                    preference: "Sở thích",
-                    project: "Dự án",
-                    fact: "Ghi chú"
-                };
-
-                card.innerHTML = `
-                    <div class="memory-top-row">
-                        <span class="memory-badge ${m.category}">${catLabels[m.category] || m.category}</span>
-                        <button class="btn-del-memory" title="Xóa ký ức này">✕</button>
-                    </div>
-                    <div class="memory-content-text">${m.content}</div>
-                `;
-
-                card.querySelector(".btn-del-memory").addEventListener("click", async (e) => {
+                const topRow = document.createElement("div");
+                topRow.className = "memory-top-row";
+                const badge = document.createElement("span");
+                badge.className = `memory-badge ${m.category}`;
+                badge.textContent = catLabels[m.category] || m.category;
+                const delBtn = document.createElement("button");
+                delBtn.className = "btn-del-memory";
+                delBtn.title = "Xóa ký ức này";
+                delBtn.textContent = "✕";
+                delBtn.addEventListener("click", async (e) => {
                     e.stopPropagation();
                     if (confirm("Bạn có chắc muốn xóa ký ức này?")) {
                         await fetch(`/api/memories/${m.id}`, { method: "DELETE" });
                         await loadMemories();
                     }
                 });
+                topRow.appendChild(badge);
+                topRow.appendChild(delBtn);
 
+                const contentEl = document.createElement("div");
+                contentEl.className = "memory-content-text";
+                contentEl.textContent = m.content;
+
+                const metaTags = document.createElement("div");
+                metaTags.className = "memory-meta-tags";
+                const tierPill = document.createElement("span");
+                tierPill.className = "mem-pill";
+                tierPill.textContent = tierLabels[m.tier] || "Dài hạn";
+                metaTags.appendChild(tierPill);
+
+                if (m.project_id && m.project_id !== "global") {
+                    const projPill = document.createElement("span");
+                    projPill.className = "mem-pill";
+                    projPill.textContent = `#${m.project_id}`;
+                    metaTags.appendChild(projPill);
+                }
+                const confPill = document.createElement("span");
+                confPill.className = "mem-pill";
+                confPill.textContent = `${Math.round((m.confidence || 0.85) * 100)}%`;
+                metaTags.appendChild(confPill);
+
+                card.appendChild(topRow);
+                card.appendChild(contentEl);
+                card.appendChild(metaTags);
                 memoryListEl.appendChild(card);
             });
         } else {
@@ -355,8 +515,33 @@ function renderSessionItem(sess) {
     titleSpan.className = "session-title-text";
     titleSpan.textContent = sess.title || "Cuộc trò chuyện mới";
 
+    if (sess.project_id && sess.project_id !== "default") {
+        const projBadge = document.createElement("span");
+        projBadge.className = "session-project-badge";
+        projBadge.textContent = sess.project_id;
+        projBadge.title = `Dự án: ${sess.project_id}`;
+        item.appendChild(projBadge);
+    }
+
     const actions = document.createElement("div");
     actions.className = "session-actions";
+
+    const projBtn = document.createElement("button");
+    projBtn.className = "btn-rename-session";
+    projBtn.textContent = "📁";
+    projBtn.title = "Gắn dự án cho hội thoại";
+    projBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const nextProj = prompt("Nhập mã dự án cho hội thoại này (để trống = default):", sess.project_id || "default");
+        if (nextProj !== null) {
+            await fetch(`/api/sessions/${sess.id}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ project_id: nextProj.trim() || "default" })
+            });
+            await loadSessions();
+        }
+    });
 
     const renameBtn = document.createElement("button");
     renameBtn.className = "btn-rename-session";
@@ -386,10 +571,11 @@ function renderSessionItem(sess) {
         }
     });
 
+    actions.appendChild(projBtn);
     actions.appendChild(renameBtn);
     actions.appendChild(delBtn);
 
-    item.appendChild(titleSpan);
+    item.prepend(titleSpan);
     item.appendChild(actions);
 
     item.addEventListener("click", () => {
@@ -770,8 +956,9 @@ chatForm.addEventListener("submit", async (e) => {
             playTTS(fullText, lastTtsBtn);
         }
 
-        // Refresh sessions list to update timestamp & auto-title
+        // Refresh sessions list to update timestamp & auto-title, plus live memories after background reflection
         await loadSessions();
+        setTimeout(() => { loadMemories(); }, 600);
 
     } catch (err) {
         if (err && err.name === "AbortError") {

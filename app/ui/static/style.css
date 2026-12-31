@@ -1060,3 +1060,74 @@ body.compact-mode .chat-input-area {
     white-space: pre-wrap;
     word-break: break-word;
 }
+
+/* Agentic Memory Filter Subtabs & Rich Cards */
+.memory-subtabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 0 2px 8px 2px;
+}
+
+.mem-filter-btn {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 10.5px;
+    padding: 3px 7px;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.mem-filter-btn:hover {
+    border-color: var(--border-hover);
+    color: var(--text-primary);
+}
+
+.mem-filter-btn.active {
+    background: rgba(16, 163, 127, 0.16);
+    border-color: rgba(16, 163, 127, 0.45);
+    color: #34d399;
+}
+
+.memory-meta-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 5px;
+    font-size: 10px;
+    color: var(--text-muted);
+}
+
+.mem-pill {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 1px 6px;
+    border-radius: 8px;
+}
+
+.btn-undo-reflect {
+    background: rgba(245, 158, 11, 0.15);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    color: #fbbf24;
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.btn-undo-reflect:hover {
+    background: rgba(245, 158, 11, 0.28);
+}
+
+.session-project-badge {
+    font-size: 10px;
+    color: #34d399;
+    background: rgba(16, 163, 127, 0.14);
+    border: 1px solid rgba(16, 163, 127, 0.3);
+    padding: 0 5px;
+    border-radius: 6px;
+    margin-left: 5px;
+    flex-shrink: 0;
+}
