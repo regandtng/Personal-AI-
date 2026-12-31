@@ -71,21 +71,10 @@ body {
     padding: 16px 14px;
     flex-shrink: 0;
     overflow: hidden;
-    transition: width 0.2s ease, min-width 0.2s ease, padding 0.2s ease, opacity 0.18s ease;
-}
-
-.sidebar.resizing {
-    transition: none;
 }
 
 .sidebar.collapsed {
-    width: 0 !important;
-    min-width: 0 !important;
-    padding-left: 0;
-    padding-right: 0;
-    border-right: none;
-    opacity: 0;
-    pointer-events: none;
+    display: none;
 }
 
 .sidebar-resizer {
@@ -475,17 +464,10 @@ body {
     padding: 6px 20px;
     background-color: var(--bg-base);
     overflow: hidden;
-    transition: min-height 0.2s ease, height 0.2s ease, padding 0.2s ease, opacity 0.18s ease;
 }
 
 .top-bar.collapsed {
-    min-height: 0;
-    height: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-    border-bottom: none;
-    opacity: 0;
-    pointer-events: none;
+    display: none;
 }
 
 .floating-panel-controls {
@@ -506,16 +488,15 @@ body {
 
 .btn-float-restore {
     pointer-events: auto;
-    background: rgba(21, 24, 30, 0.85);
-    backdrop-filter: blur(6px);
+    background: rgba(21, 24, 30, 0.94);
     border: 1px solid var(--border-subtle);
     color: var(--text-secondary);
     font-size: 11px;
     padding: 4px 10px;
     border-radius: 14px;
     cursor: pointer;
-    opacity: 0.72;
-    transition: all 0.15s ease;
+    opacity: 0.8;
+    transition: opacity 0.12s ease, border-color 0.12s ease;
 }
 
 .btn-float-restore:hover {

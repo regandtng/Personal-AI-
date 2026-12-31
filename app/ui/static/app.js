@@ -1326,6 +1326,9 @@ function setupVisionControls() {
     };
 
     if (btnPinWindow) {
+        let isPinBusy = false;
+        let resizeUnpinTimer = null;
+
         const enablePinBtn = () => {
             if (window.pywebview && window.pywebview.api) {
                 btnPinWindow.classList.remove("hidden");
@@ -1335,21 +1338,30 @@ function setupVisionControls() {
         window.addEventListener("pywebviewready", enablePinBtn);
 
         btnPinWindow.addEventListener("click", async () => {
-            if (!window.pywebview || !window.pywebview.api) return;
+            if (!window.pywebview || !window.pywebview.api || isPinBusy) return;
+            isPinBusy = true;
             try {
                 const res = await window.pywebview.api.toggle_compact_pin();
                 window.syncPinState(!!(res && res.pinned));
             } catch (err) {
                 console.warn("Toggle pin error:", err);
+            } finally {
+                setTimeout(() => { isPinBusy = false; }, 120);
             }
         });
 
         window.addEventListener("resize", () => {
-            if (document.body.classList.contains("compact-mode") && window.innerWidth > 680) {
-                window.syncPinState(false);
-                if (window.pywebview && window.pywebview.api && window.pywebview.api.unpin_if_compact) {
-                    window.pywebview.api.unpin_if_compact().catch(() => {});
-                }
+            if (isPinBusy || !document.body.classList.contains("compact-mode")) return;
+            if (window.innerWidth > 680) {
+                clearTimeout(resizeUnpinTimer);
+                resizeUnpinTimer = setTimeout(() => {
+                    if (!isPinBusy && document.body.classList.contains("compact-mode") && window.innerWidth > 680) {
+                        window.syncPinState(false);
+                        if (window.pywebview && window.pywebview.api && window.pywebview.api.unpin_if_compact) {
+                            window.pywebview.api.unpin_if_compact().catch(() => {});
+                        }
+                    }
+                }, 80);
             }
         });
     }

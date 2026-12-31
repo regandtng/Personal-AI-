@@ -91,36 +91,37 @@ class DesktopBridge:
 
     def attach(self, window):
         self.window = window
-        try:
-            window.events.maximized += self._on_window_maximized
-        except Exception:
-            pass
 
-    def _get_hwnd(self):
-        try:
-            native = getattr(self.window, "native", None)
-            return native.Handle.ToInt32() if native is not None else None
-        except Exception:
-            return None
-
-    def _on_window_maximized(self):
-        """Nếu người dùng nhấn nút phóng to (□) khi đang Ghim, tự thoát chế độ ghim gọn."""
-        if self.is_compact:
-            self.is_compact = False
+    def _run_on_ui(self, fn):
+        """Thực thi an toàn trên luồng WinForms UI (tránh xung đột cross-thread)."""
+        native = getattr(self.window, "native", None) if self.window is not None else None
+        if native is not None and getattr(native, "InvokeRequired", False):
             try:
-                self.window.on_top = False
-                self.window.evaluate_js("window.syncPinState && window.syncPinState(false)")
+                import webview.platforms.winforms as wf
+                native.Invoke(wf.Func[wf.Type](fn))
+                return True
             except Exception:
                 pass
+        fn()
+        return True
 
     def unpin_if_compact(self):
         if not self.is_compact or self.window is None:
             return {"pinned": False}
         self.is_compact = False
-        try:
+        self._was_maximized = False
+        native = getattr(self.window, "native", None)
+
+        def _clear_topmost():
+            if native is not None:
+                try:
+                    native.TopMost = False
+                    return
+                except Exception:
+                    pass
             self.window.on_top = False
-        except Exception:
-            pass
+
+        self._run_on_ui(_clear_topmost)
         return {"pinned": False}
 
     def toggle_compact_pin(self):
@@ -130,64 +131,102 @@ class DesktopBridge:
         left, top, right, bottom = _get_logical_work_area(self.window)
         work_w = max(480, right - left)
         work_h = max(520, bottom - top)
-        hwnd = self._get_hwnd()
+        native = getattr(self.window, "native", None)
+        scale = float(getattr(native, "_scale", 1.0) or 1.0) if native is not None else 1.0
 
         self.is_compact = not self.is_compact
         if self.is_compact:
-            is_max = False
-            if sys.platform == "win32" and hwnd:
-                try:
-                    is_max = bool(ctypes.windll.user32.IsZoomed(hwnd))
-                except Exception:
-                    is_max = False
-            self._was_maximized = is_max
+            def _pin():
+                import webview.platforms.winforms as wf
+                is_max = False
+                if native is not None:
+                    try:
+                        is_max = native.WindowState == wf.WinForms.FormWindowState.Maximized
+                    except Exception:
+                        is_max = False
+                self._was_maximized = is_max
 
-            if is_max:
-                self._saved_bounds = None
-                try:
-                    self.window.restore()
-                    time.sleep(0.06)
-                except Exception:
-                    pass
-            else:
-                try:
-                    self._saved_bounds = (
-                        int(self.window.x),
-                        int(self.window.y),
-                        int(self.window.width),
-                        int(self.window.height),
-                    )
-                except Exception:
+                if is_max:
                     self._saved_bounds = None
+                    if native is not None:
+                        native.WindowState = wf.WinForms.FormWindowState.Normal
+                else:
+                    try:
+                        self._saved_bounds = (
+                            int(self.window.x),
+                            int(self.window.y),
+                            int(self.window.width),
+                            int(self.window.height),
+                        )
+                    except Exception:
+                        self._saved_bounds = None
 
-            w = min(430, max(380, work_w - 24))
-            h = min(700, max(520, work_h - 24))
-            target_x = max(left + 8, right - w - 12)
-            target_y = top + 12
-            self.window.on_top = True
-            self.window.resize(w, h)
-            self.window.move(target_x, target_y)
+                w = min(430, max(380, work_w - 24))
+                h = min(700, max(520, work_h - 24))
+                target_x = max(left + 8, right - w - 12)
+                target_y = top + 12
+
+                if native is not None:
+                    native.TopMost = True
+                    hwnd = native.Handle.ToInt32()
+                    ctypes.windll.user32.SetWindowPos(
+                        hwnd,
+                        -1,  # HWND_TOPMOST
+                        int(target_x * scale),
+                        int(target_y * scale),
+                        int(w * scale),
+                        int(h * scale),
+                        0x0040,  # SWP_SHOWWINDOW
+                    )
+                else:
+                    self.window.on_top = True
+                    self.window.resize(w, h)
+                    self.window.move(target_x, target_y)
+
+            self._run_on_ui(_pin)
         else:
-            self.window.on_top = False
-            if self._was_maximized:
-                self._was_maximized = False
-                try:
-                    self.window.maximize()
-                except Exception:
-                    pass
-            elif self._saved_bounds and self._saved_bounds[2] >= 500:
-                sx, sy, sw, sh = self._saved_bounds
-                sw = min(sw, work_w - 16)
-                sh = min(sh, work_h - 16)
-                sx = max(left, min(sx, right - sw))
-                sy = max(top, min(sy, bottom - sh))
-                self.window.resize(sw, sh)
-                self.window.move(sx, sy)
-            else:
-                w = min(1100, work_w - 40)
-                h = min(740, work_h - 40)
-                self.window.resize(w, h)
-                self.window.move(left + max(0, (work_w - w) // 2), top + max(0, (work_h - h) // 2))
+            def _unpin():
+                import webview.platforms.winforms as wf
+                if native is not None:
+                    native.TopMost = False
+                else:
+                    self.window.on_top = False
+
+                if self._was_maximized:
+                    self._was_maximized = False
+                    if native is not None:
+                        native.WindowState = wf.WinForms.FormWindowState.Maximized
+                    else:
+                        self.window.maximize()
+                else:
+                    if self._saved_bounds and self._saved_bounds[2] >= 500:
+                        sx, sy, sw, sh = self._saved_bounds
+                        sw = min(sw, work_w - 16)
+                        sh = min(sh, work_h - 16)
+                        sx = max(left, min(sx, right - sw))
+                        sy = max(top, min(sy, bottom - sh))
+                    else:
+                        sw = min(1100, work_w - 40)
+                        sh = min(740, work_h - 40)
+                        sx = left + max(0, (work_w - sw) // 2)
+                        sy = top + max(0, (work_h - sh) // 2)
+
+                    if native is not None:
+                        hwnd = native.Handle.ToInt32()
+                        ctypes.windll.user32.SetWindowPos(
+                            hwnd,
+                            -2,  # HWND_NOTOPMOST
+                            int(sx * scale),
+                            int(sy * scale),
+                            int(sw * scale),
+                            int(sh * scale),
+                            0x0040,
+                        )
+                    else:
+                        self.window.resize(sw, sh)
+                        self.window.move(sx, sy)
+
+            self._run_on_ui(_unpin)
 
         return {"pinned": self.is_compact, "supported": True}
 
