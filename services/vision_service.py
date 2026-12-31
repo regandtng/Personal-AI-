@@ -54,6 +54,27 @@ TERMINAL_LAUNCHER_PROCESSES = {
     "conhost.exe",
 }
 
+FRIENDLY_APP_NAMES = {
+    "code": "Visual Studio Code",
+    "winword": "Microsoft Word",
+    "excel": "Microsoft Excel",
+    "powerpnt": "Microsoft PowerPoint",
+    "msedge": "Microsoft Edge",
+    "chrome": "Google Chrome",
+    "browser": "Cốc Cốc",
+    "coccoc": "Cốc Cốc",
+    "firefox": "Mozilla Firefox",
+    "explorer": "File Explorer",
+    "windowsterminal": "Windows Terminal",
+    "cmd": "Command Prompt",
+    "powershell": "PowerShell",
+    "pwsh": "PowerShell",
+    "notepad": "Notepad",
+    "applicationframehost": "Windows App",
+    "systemsettings": "Windows Settings",
+    "taskmgr": "Task Manager",
+}
+
 
 class VisionService:
     """Quản lý xử lý hình ảnh, nhận diện cửa sổ ứng dụng và chụp màn hình cục bộ."""
@@ -142,7 +163,12 @@ class VisionService:
         thumb_b64 = self.prepare_image_base64(clean_b64, max_dim=max_dim, quality=quality)
         return f"data:image/jpeg;base64,{thumb_b64}"
 
-    def prepare_images(self, images: Optional[List[str]]) -> List[str]:
+    def prepare_images(
+        self,
+        images: Optional[List[str]],
+        max_dim: int = 1024,
+        quality: int = 85,
+    ) -> List[str]:
         """Chuẩn hóa danh sách ảnh gửi từ client."""
         if not images:
             return []
@@ -151,7 +177,7 @@ class VisionService:
             if not raw_img or not isinstance(raw_img, str):
                 continue
             try:
-                prepared.append(self.prepare_image_base64(raw_img))
+                prepared.append(self.prepare_image_base64(raw_img, max_dim=max_dim, quality=quality))
             except Exception as e:
                 logger.warning(f"[VisionService] Bỏ qua ảnh #{idx} không hợp lệ: {e}")
         return prepared
@@ -276,6 +302,30 @@ class VisionService:
         ]
         return non_terminal[0] if non_terminal else visible[0]
 
+    def get_open_windows_summary(self, exclude_prefix: str = "Personal AI", limit: int = 15) -> List[Dict[str, Any]]:
+        """Trả về danh sách tóm tắt các cửa sổ đang mở với tên ứng dụng thân thiện."""
+        open_windows = self.get_open_windows(exclude_prefix=exclude_prefix)
+        return [
+            {
+                "app": self.friendly_app_name(w.get("app_name", ""), w.get("title", "")),
+                "title": w.get("title", ""),
+                "minimized": bool(w.get("minimized", False)),
+                "state": w.get("state", "minimized" if w.get("minimized") else "visible"),
+            }
+            for w in open_windows[:limit]
+        ]
+
+    @staticmethod
+    def friendly_app_name(exe_name: str, title: str = "") -> str:
+        """Chuyển tên tiến trình (.exe) sang tên ứng dụng thân thiện dễ đọc."""
+        raw = (exe_name or "").strip()
+        if raw.lower().endswith(".exe"):
+            raw = raw[:-4]
+        key = raw.lower()
+        if key == "applicationframehost" and title:
+            return title.split(" - ")[0].strip() or "Windows App"
+        return FRIENDLY_APP_NAMES.get(key, raw or "Ứng dụng")
+
     @staticmethod
     def format_window_label(win_info: Optional[Dict[str, Any]], total_count: int = 0) -> str:
         """Định dạng nhãn ngắn gọn về màn hình & số lượng ứng dụng đang mở."""
@@ -379,7 +429,7 @@ class VisionService:
     def capture_screen(
         self,
         max_dim: int = 1024,
-        quality: int = 85,
+        quality: int = 80,
         hide_self: bool = False,
         focus_window: bool = False,
     ) -> Dict[str, Any]:
@@ -431,7 +481,7 @@ class VisionService:
 
         summary_windows = [
             {
-                "app": w.get("app_name", "").replace(".exe", "") or "App",
+                "app": self.friendly_app_name(w.get("app_name", ""), w.get("title", "")),
                 "title": w.get("title", ""),
                 "minimized": bool(w.get("minimized", False)),
                 "state": w.get("state", "minimized" if w.get("minimized") else "visible"),

@@ -27,7 +27,8 @@ class AIEngine:
         selected_model = model or self.default_model
         effective_message = (user_message or "").strip()
 
-        prepared_images = vision_service.prepare_images(images)
+        max_img_dim = 768 if auto_screen else 1024
+        prepared_images = vision_service.prepare_images(images, max_dim=max_img_dim, quality=80 if auto_screen else 85)
         if prepared_images and not effective_message:
             effective_message = "Hãy mô tả và phân tích chi tiết nội dung trong hình ảnh này bằng tiếng Việt."
 
@@ -93,6 +94,34 @@ class AIEngine:
                 "content": f"Đã lưu vào bộ nhớ: {extracted_mem['content']}"
             }
 
+        # Fast-path chính xác 100% khi người dùng hỏi danh sách / trạng thái ứng dụng đang mở trên máy
+        if self._is_window_inventory_query(effective_message):
+            inv_windows = open_windows if open_windows is not None else vision_service.get_open_windows_summary()
+            if inv_windows:
+                start_time = time.time()
+                reply_text = self._format_window_inventory_reply(inv_windows, screen_window)
+                duration_ms = int((time.time() - start_time) * 1000)
+                db.add_message(
+                    session_id=session_id,
+                    role="assistant",
+                    content=reply_text,
+                    model="windows-api",
+                    tokens_in=0,
+                    tokens_out=len(reply_text.split()),
+                    duration_ms=duration_ms,
+                )
+                yield {"type": "token", "content": reply_text}
+                yield {
+                    "type": "done",
+                    "stats": {
+                        "tokens_in": 0,
+                        "tokens_out": len(reply_text.split()),
+                        "duration_ms": duration_ms,
+                        "model": "windows-api",
+                    }
+                }
+                return
+
         # 5. Build full context via Context Manager
         context = context_manager.build_context(
             session_id=session_id,
@@ -147,8 +176,8 @@ class AIEngine:
                     "role": "system",
                     "content": (
                         f"[NGỮ CẢNH MÀN HÌNH & ỨNG DỤNG ĐANG MỞ]:{win_hint}{windows_block}\n"
-                        "-> Ảnh đính kèm là toàn bộ màn hình hiện tại của người dùng. "
-                        "Hãy kết hợp danh sách ứng dụng trên và hình ảnh để trả lời chính xác người dùng đang mở bao nhiêu ứng dụng, đang hiển thị ở app nào, hoặc giải thích nội dung trên màn hình."
+                        "-> CHỈ mô tả và trả lời dựa trên những gì nhìn thấy rõ ràng trong ảnh hiện tại và danh sách trên. "
+                        "Tuyệt đối KHÔNG suy diễn lỗi code hoặc bịa tên thư viện không có trong ảnh; nếu chữ quá nhỏ hoặc mờ, hãy nói thật và gợi ý người dùng cắt vùng đó bằng Win+Shift+S rồi dán Ctrl+V."
                     )
                 })
             messages[-1] = {**messages[-1], "images": prepared_images}
@@ -196,7 +225,61 @@ class AIEngine:
             }
 
         except Exception as e:
-            logger.error(f"Error during AI response generation: {e}")
-            yield {"type": "error", "content": f"Đã xảy ra lỗi khi tạo phản hồi: {str(e)}"}
+            err_detail = str(e).strip() or type(e).__name__
+            if "Timeout" in type(e).__name__:
+                err_detail = "Quá thời gian chờ phản hồi từ Ollama (hãy thử tắt bớt ứng dụng nặng hoặc tắt 'Nhìn màn hình' khi chat chữ)."
+            logger.error(f"Error during AI response generation: {type(e).__name__}: {e}")
+            yield {"type": "error", "content": f"Đã xảy ra lỗi khi tạo phản hồi: {err_detail}"}
+
+    @staticmethod
+    def _is_window_inventory_query(text: str) -> bool:
+        """Nhận diện câu hỏi hỏi danh sách / số lượng / trạng thái ứng dụng đang mở trên máy."""
+        lowered = (text or "").lower()
+        inventory_hints = (
+            "ứng dụng nào", "mấy ứng dụng", "bao nhiêu ứng dụng",
+            "chương trình nào", "mấy chương trình", "bao nhiêu chương trình",
+            "cửa sổ nào", "mấy cửa sổ", "bao nhiêu cửa sổ",
+            "đang chạy ngầm", "đang hiển thị ở", "đang mở những", "đang mở mấy",
+        )
+        deep_vision_hints = ("lỗi", "tóm tắt", "giải thích", "đọc chữ", "nội dung", "dịch", "nút", "code")
+        return any(h in lowered for h in inventory_hints) and not any(d in lowered for d in deep_vision_hints)
+
+    @staticmethod
+    def _format_window_inventory_reply(
+        open_windows: List[Dict[str, Any]],
+        screen_window: Optional[str] = None,
+    ) -> str:
+        """Tạo câu trả lời chính xác 100% từ dữ liệu cửa sổ thật của Windows."""
+        visible_list = []
+        minimized_list = []
+        background_list = []
+        for w in open_windows:
+            app = w.get("app") or "Ứng dụng"
+            title = w.get("title") or ""
+            item = f"- {app}: {title}" if title else f"- {app}"
+            st = w.get("state") or ("minimized" if w.get("minimized") else "visible")
+            if st == "background":
+                background_list.append(item)
+            elif st == "minimized":
+                minimized_list.append(item)
+            else:
+                visible_list.append(item)
+
+        active_count = len(visible_list) + len(minimized_list)
+        header = (
+            f"Hiện máy bạn đang mở {active_count} ứng dụng trên màn hình/Taskbar "
+            f"({len(visible_list)} đang hiển thị, {len(minimized_list)} đang thu nhỏ)"
+            + (f" và {len(background_list)} cửa sổ chạy ngầm:" if background_list else ":")
+        )
+        parts = [header]
+        parts.append(f"\n1. Đang hiển thị trên màn hình ({len(visible_list)}):")
+        parts.append("\n".join(visible_list) if visible_list else "- Không có")
+        parts.append(f"\n2. Đang thu nhỏ dưới Taskbar ({len(minimized_list)}):")
+        parts.append("\n".join(minimized_list) if minimized_list else "- Không có")
+        parts.append(f"\n3. Đang chạy ngầm / ẩn của Windows ({len(background_list)}):")
+        parts.append("\n".join(background_list) if background_list else "- Không có")
+        if visible_list:
+            parts.append(f"\nỨng dụng nổi bật phía trước hiện tại: {visible_list[0][2:]}.")
+        return "\n".join(parts)
 
 ai_engine = AIEngine()

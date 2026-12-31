@@ -16,9 +16,10 @@ Personal AI là trợ lý trí tuệ nhân tạo cá nhân chạy trực tiếp 
 - **Giai đoạn 3 (Voice 100% Offline):**
   - **STT (Nghe tiếng Việt):** `pywhispercpp` + model Whisper Small (`ggml-small-q5_1.bin`), lọc khoảng lặng chống bịa chữ và giữ buffer chống cụt âm cuối.
   - **TTS (Đọc tiếng Việt):** Piper TTS (`piper.exe`) + giọng tiếng Việt (`vi_VN-25hours_single-low.onnx`), hỗ trợ nút nghe từng câu và chế độ Tự đọc.
-- **Giai đoạn 4 (Vision 100% Offline):**
+- **Giai đoạn 4 (Vision & Screen Copilot 100% Offline):**
   - Đính kèm ảnh từ máy, chụp ảnh màn hình trực tiếp, dán ảnh bằng `Ctrl+V` hoặc kéo thả vào khung chat.
   - Tự động nén/resize ảnh tối ưu RAM/CPU qua `Pillow`, phân tích hình ảnh cục bộ bằng `gemma3:4b`, lưu thumbnail lịch sử trong SQLite và xem ảnh phóng to.
+  - Chế độ **Nhìn màn hình (Screen Copilot)** & **Ghim gọn (`Always-on-Top`)**: chụp cửa sổ nền qua Win32 `PrintWindow` không chớp màn hình, phân biệt ứng dụng đang hiển thị / thu nhỏ / chạy ngầm (`DWMWA_CLOAKED`) với fast-path trả lời tức thì danh sách ứng dụng đang mở.
 
 ---
 

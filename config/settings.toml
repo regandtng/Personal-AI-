@@ -11,7 +11,7 @@ offline_mode = true
 [ollama]
 base_url = "http://127.0.0.1:11434"
 default_model = "gemma3:4b"
-timeout_seconds = 120
+timeout_seconds = 240
 keep_alive = "10m"
 
 [resources]

@@ -150,23 +150,6 @@ async def speech_to_text(request: Request):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-# --- Vision API Endpoints (100% Offline Image & Screen Understanding) ---
-@router.get("/vision/status")
-def get_vision_status():
-    return vision_service.get_status()
-
-@router.post("/vision/capture")
-def capture_screen(req: Optional[CaptureScreenRequest] = None):
-    try:
-        if req and req.auto_screen:
-            # Dùng PrintWindow chụp thẳng cửa sổ nền (không ẩn/chớp Personal AI) + fallback toàn màn hình
-            return vision_service.capture_screen(hide_self=False, focus_window=True)
-        if req:
-            return vision_service.capture_screen(hide_self=False, focus_window=req.focus_window)
-        return vision_service.capture_screen()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Không thể chụp màn hình: {str(e)}")
-
 @router.post("/voice/tts")
 def text_to_speech(req: TTSRequest):
     if not req.text.strip():
@@ -188,8 +171,8 @@ def get_vision_status():
 def capture_screen(req: Optional[CaptureScreenRequest] = None):
     try:
         if req and req.auto_screen:
-            # Dùng PrintWindow chụp thẳng cửa sổ nền (không ẩn/chớp Personal AI) + fallback toàn màn hình
-            return vision_service.capture_screen(hide_self=False, focus_window=True)
+            # Dùng PrintWindow chụp thẳng cửa sổ nền ở mức 768px (tối ưu tốc độ CPU) + fallback toàn màn hình
+            return vision_service.capture_screen(max_dim=768, quality=80, hide_self=False, focus_window=True)
         if req:
             return vision_service.capture_screen(hide_self=False, focus_window=req.focus_window)
         return vision_service.capture_screen()

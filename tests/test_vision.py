@@ -162,15 +162,15 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
             events = []
             async for ev in ai_engine.generate_response_stream(
                 session_id=self.session_id,
-                user_message="Máy đang mở bao nhiêu ứng dụng và đang ở app nào?",
+                user_message="Trên màn hình VS Code đang mở file gì? Hãy giải thích nội dung giúp tôi.",
                 model="gemma3:4b",
                 images=[sample_url],
                 auto_screen=True,
                 screen_window="Visual Studio Code - app.js (2 cửa sổ)",
                 open_windows=[
-                    {"app": "Code", "title": "app.js - Visual Studio Code", "state": "visible", "minimized": False},
-                    {"app": "chrome", "title": "YouTube - Google Chrome", "state": "minimized", "minimized": True},
-                    {"app": "SystemSettings", "title": "Settings", "state": "background", "minimized": False},
+                    {"app": "Visual Studio Code", "title": "app.js - Visual Studio Code", "state": "visible", "minimized": False},
+                    {"app": "Google Chrome", "title": "YouTube - Google Chrome", "state": "minimized", "minimized": True},
+                    {"app": "Windows Settings", "title": "Settings", "state": "background", "minimized": False},
                 ],
             ):
                 events.append(ev)
@@ -226,6 +226,88 @@ class TestVisionServiceAndPipeline(unittest.TestCase):
         self.assertEqual(res["open_windows_count"], 4)
         self.assertIn("3 cửa sổ", res["window_label"])
         self.assertEqual(res["width"], 1024)
+        self.assertEqual(res["open_windows"][1]["app"], "Command Prompt")
+        self.assertEqual(res["open_windows"][2]["app"], "Visual Studio Code")
+
+    def test_10_window_inventory_fast_path(self):
+        async def fake_alive():
+            return True
+
+        async def fail_if_called(*args, **kwargs):
+            raise AssertionError("Fast-path không được gọi ollama_client.chat_stream")
+            yield {}
+
+        sample_url = _make_sample_png_data_url(800, 600)
+        open_wins = [
+            {"app": "Visual Studio Code", "title": "app.js - PersonalAI", "state": "visible", "minimized": False},
+            {"app": "Cốc Cốc", "title": "New Tab", "state": "minimized", "minimized": True},
+            {"app": "Settings", "title": "Settings", "state": "background", "minimized": False},
+        ]
+
+        async def run_chat():
+            events = []
+            async for ev in ai_engine.generate_response_stream(
+                session_id=self.session_id,
+                user_message="Mình đang mở những ứng dụng nào, cái nào đang hiển thị và cái nào đang chạy ngầm?",
+                model="gemma3:4b",
+                images=[sample_url],
+                auto_screen=True,
+                screen_window="app.js - PersonalAI (2 cửa sổ)",
+                open_windows=open_wins,
+            ):
+                events.append(ev)
+            return events
+
+        with patch.object(ollama_client, "is_alive", new=fake_alive), \
+             patch.object(ollama_client, "chat_stream", new=fail_if_called):
+            events = asyncio.run(run_chat())
+
+        tokens = "".join(e["content"] for e in events if e.get("type") == "token")
+        done_ev = [e for e in events if e.get("type") == "done"][0]
+        self.assertEqual(done_ev["stats"]["model"], "windows-api")
+        self.assertIn("2 ứng dụng trên màn hình/Taskbar (1 đang hiển thị, 1 đang thu nhỏ)", tokens)
+        self.assertIn("1 cửa sổ chạy ngầm", tokens)
+        self.assertIn("Visual Studio Code", tokens)
+        self.assertIn("Cốc Cốc", tokens)
+
+    def test_11_vision_routes_registered_once_and_capture_works(self):
+        import httpx
+        from app.main import app
+        from app.api.routes import router as api_router
+
+        vision_paths = [
+            (r.path, tuple(sorted(r.methods or [])))
+            for r in api_router.routes
+            if getattr(r, "path", "").startswith("/api/vision")
+        ]
+        self.assertEqual(len(vision_paths), 2, f"Duplicate vision routes detected: {vision_paths}")
+
+        fake_capture = {
+            "image_b64": "abc",
+            "data_url": "data:image/jpeg;base64,abc",
+            "width": 768,
+            "height": 432,
+            "window_title": "PersonalAI",
+            "app_name": "Code.exe",
+            "window_label": "PersonalAI",
+            "open_windows": [],
+            "open_windows_count": 0,
+        }
+
+        async def test_http():
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                r1 = await client.get("/api/vision/status")
+                r2 = await client.post("/api/vision/capture")
+                r3 = await client.post("/api/vision/capture", json={"auto_screen": True})
+            return r1, r2, r3
+
+        with patch.object(vision_service, "capture_screen", return_value=fake_capture):
+            r1, r2, r3 = asyncio.run(test_http())
+
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r3.status_code, 200)
 
 
 if __name__ == "__main__":
